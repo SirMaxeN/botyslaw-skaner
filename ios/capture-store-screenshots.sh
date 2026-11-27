@@ -18,12 +18,16 @@ capture() (
     filename=$2
     device=$(xcrun simctl list devices available --json | python3 -c '
 import json
+import re
 import sys
 
 name = sys.argv[1]
 devices = json.load(sys.stdin)["devices"]
-runtimes = [runtime for runtime in devices if ".iOS-" in runtime]
-for runtime in sorted(runtimes, key=lambda value: tuple(map(int, value.split(".iOS-")[-1].split("-"))), reverse=True):
+def version(runtime):
+    match = re.search(r"\.iOS-(\d+(?:-\d+)*)", runtime)
+    return tuple(map(int, match.group(1).split("-"))) if match else ()
+
+for runtime in sorted(filter(version, devices), key=version, reverse=True):
     found = next((device for device in devices[runtime] if device["name"] == name), None)
     if found is not None:
         print(found["udid"])
