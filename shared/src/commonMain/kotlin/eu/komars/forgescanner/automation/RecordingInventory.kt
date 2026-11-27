@@ -10,7 +10,18 @@ internal class RecordingInventory(
 ) {
     private val session = ScrollAnalysisSession(5, rowHeight)
     private val end = InventoryEndDetector()
+    private val matcher = ScrollSequenceAnalyzer()
+    private var settledReference: GrayScrollFrame? = null
+    private var stillSinceMillis = 0L
     private var endVisible = false
+    var isSettling = true
+        private set
+
+    fun instruction(): String = when {
+        endVisible -> "Wykryto koniec listy. Zamknij ją, żeby zapisać wynik."
+        isSettling -> "Zatrzymaj listę na chwilę, aż Botysław da sygnał."
+        else -> "Przewiń powoli o 3–4 rzędy. Zostaw co najmniej jeden wspólny rząd i zatrzymaj listę."
+    }
 
     fun offer(w: Int, h: Int, pixels: IntArray, nowMillis: Long) {
         if (w != width || h != height) return
@@ -18,7 +29,14 @@ internal class RecordingInventory(
             gray(pixels[(region.top + index / region.width) * w + region.left + index % region.width])
         }, timestampNanos = nowMillis * 1_000_000)
         session.offer(frame)
-        endVisible = end.observe(frame, rowHeight, nowMillis) == InventoryEndDetector.Status.VISIBLE_END
+        val endStatus = end.observe(frame, rowHeight, nowMillis)
+        endVisible = endStatus == InventoryEndDetector.Status.VISIBLE_END
+        val reference = settledReference
+        if (reference == null || !matcher.repeatedCapture(reference, frame)) {
+            settledReference = frame
+            stillSinceMillis = nowMillis
+        }
+        isSettling = !endVisible && (endStatus == InventoryEndDetector.Status.CHECKING || nowMillis - stillSinceMillis < 900)
     }
 
     fun finish(): RecordingValue? {

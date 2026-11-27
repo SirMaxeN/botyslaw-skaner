@@ -31,6 +31,9 @@ class GuidedRecordingFlow {
     private var inventory: RecordingInventory? = null
     private var outsideInventory = 0
     private val inventories = mutableListOf<RecordingValue>()
+    private val guidedInventory: RecordingInventory?
+        get() = inventory?.takeIf { it.kind == GameScreenKind.PETS || "mount_cost" in accepted }
+    val isInventorySettling: Boolean get() = guidedInventory?.isSettling == true
 
     fun takeInventoryResults(): List<RecordingValue> = inventories.toList().also { inventories.clear() }
 
@@ -99,9 +102,7 @@ class GuidedRecordingFlow {
         return confirmed
     }
 
-    fun instruction(): String = when {
-        inventory?.kind == GameScreenKind.MOUNTS && "mount_cost" in accepted -> "Powoli przewiń wierzchowce od góry do końca. Zamknij listę, żeby zapisać wynik."
-        inventory?.kind == GameScreenKind.PETS -> "Powoli przewiń zwierzaki lub jajka od góry do końca. Zamknij listę, żeby zapisać wynik."
+    fun instruction(): String = guidedInventory?.instruction() ?: when {
         "hammers" !in accepted -> "Otwórz ekran główny gry i pokaż licznik młotków."
         "mount_keys" !in accepted || "mount_cost" !in accepted -> "Otwórz przyzywanie wierzchowców i pokaż klucze oraz koszt x1."
         "skill_tickets" !in accepted || "skill_cost_x5" !in accepted -> "Otwórz umiejętności i pokaż bilety oraz koszt x5."

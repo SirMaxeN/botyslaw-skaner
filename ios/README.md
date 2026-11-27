@@ -1,8 +1,8 @@
 # Botysław Skaner na iOS i iPadOS
 
-Pierwsza wersja testowa 0.1.0 (3) obejmuje skan zasobów, liczenie przewijanych list, wysyłkę na Discorda i symulację walki 1 na 1. iPadOS prowadzi przez transmisję systemową, a gracz otwiera i przewija widoki ręcznie. Brakujące lub niepewne odczyty można poprawić przed użyciem. Zakres i ograniczenia opisuje [plan](PLAN.md).
+Wersja testowa na iPhone’a i iPada obejmuje skan zasobów, liczenie przewijanych list, wysyłkę na Discorda i symulację walki 1 na 1. Gracz uruchamia transmisję systemową i ręcznie otwiera oraz przewija widoki według podpowiedzi. Brakujące lub niepewne odczyty można poprawić przed użyciem. Zakres i ograniczenia opisuje [plan](PLAN.md).
 
-Odczyty powstają z dwóch kolejnych próbek. Dane odczytu trafiają do App Group, a klucz parowania do systemowego pęku kluczy aplikacji. Wysyłka odbywa się dopiero po zatwierdzeniu wyniku przez gracza. Klatki nie są zapisywane do pliku ani wysyłane.
+Odczyty analizujemy podczas transmisji. Dane odczytu trafiają do App Group, a klucz parowania do systemowego pęku kluczy aplikacji. Po zakończeniu skanu zasobów przy niepotwierdzonych lub przybliżonych odczytach można zobaczyć wycinki wykrytych liczników. Wycinki są lokalne i zastępuje je kolejny skan zasobów. Pełne klatki nie są zapisywane. Po zatwierdzeniu na Discorda trafiają tylko wartości.
 
 ## 1. Przenieś źródła na Maca
 
@@ -51,7 +51,7 @@ bez podpisywania (`CODE_SIGNING_ALLOWED=NO`).
 ## 4. Pierwsza próba odczytu
 
 1. Otwórz Botysława na iPadzie, zezwól na powiadomienia, naciśnij systemowy przycisk transmisji i wybierz **Botysław**. Przełącz się do Forge Master w pionie, na pełnym ekranie.
-2. Zostań chwilę na ekranie głównym. Otwórz wierzchowce od góry listy. Pokaż klucze i koszt ×1, po czym przewijaj spokojnie, zostawiając wspólny rząd między widokami. Zatrzymaj się chwilę na dole i zamknij listę. Pokaż bilety i cenę ×5 w Umiejętnościach, a potem analogicznie przewiń listę Zwierzaków. Opcjonalnie wejdź do Drzewa technologii po liczniki fiolek. Jeśli nie pojawiają się powiadomienia, przejdź dalej ręcznie.
+2. Zostań chwilę na ekranie głównym. Pokaż klucze i koszt ×1 na ekranie wierzchowców i otwórz listę od góry. Poczekaj na sygnał, przewiń powoli o 3–4 rzędy lub mniej i zostaw co najmniej jeden wspólny rząd. Zatrzymaj listę i poczekaj na kolejny sygnał. Na dole zamknij listę. Pokaż bilety i cenę ×5 w Umiejętnościach, a potem tak samo przewiń listę Zwierzaków. Opcjonalnie otwórz Drzewo technologii. Jeśli powiadomienia się nie pojawiają, przewijaj powoli i rób krótkie przerwy.
 3. Zatrzymaj transmisję w Centrum sterowania i wróć do aplikacji. Porównaj odczyty z ekranem gry. Sprawdź, czy szczególnie młotki, koszty i liczniki z sufiksem `k`/`m` mają prawidłowe wartości. Sprawdź liczbę wierzchowców (bez jednego bazowego) i zwierzaków lub jajek (bez trzech bazowych). Jeśli wcięło rząd lub pole pozostało puste, popraw liczbę albo zeskanuj ponownie wolniej. Pierwszy test można zrobić bez wysyłania.
 4. Jeśli chcesz sprawdzić synchronizację, wpisz kod z Discorda z `/mobile pair`. Nowe parowanie zastępuje poprzednie połączenie tego samego konta na tym serwerze. Do prób użyj konta testowego. Po zatwierdzeniu wysyłki porównaj liczby z `/report resources`.
 

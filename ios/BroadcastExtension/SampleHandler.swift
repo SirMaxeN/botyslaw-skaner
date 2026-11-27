@@ -2,6 +2,7 @@ import BotyslawShared
 import CoreImage
 import ImageIO
 import ReplayKit
+import UniformTypeIdentifiers
 import os
 
 final class SampleHandler: RPBroadcastSampleHandler {
@@ -16,6 +17,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var mode = RecordingMode.resources
     private var battleReader = RecordingBattleReader()
     private var battleResult: BattleCapture?
+    private var reviewCrops: [String: Data] = [:]
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         queue.sync {
@@ -24,6 +26,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             nextOcr = 0
             battleReader = RecordingBattleReader()
             battleResult = nil
+            reviewCrops.removeAll()
             if mode != .resources {
                 Notifier.shared.prompt("Otwórz profil wybranej postaci. Następnie powoli przewiń bonusy.")
                 return
@@ -44,7 +47,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             defer { frameSlot.signal() }
             let now = ProcessInfo.processInfo.systemUptime
             guard now >= nextFrame else { return }
-            nextFrame = now + (mode == .resources ? 0.18 : 0.7)
+            nextFrame = now + (mode == .resources ? 0.07 : 0.7)
             autoreleasepool { analyze(pixels, orientation: orientation, now: now) }
         }
     }
@@ -55,6 +58,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             flow.finishInventory()
             apply(flow.takeInventoryResults())
             capture.active = false
+            capture.reviewCrops = reviewCrops
             persist()
         }
     }
@@ -92,22 +96,35 @@ final class SampleHandler: RPBroadcastSampleHandler {
         let inventories = flow.takeInventoryResults()
         guard now >= nextOcr, !proposals.isEmpty else { apply(inventories); return }
         nextOcr = now + 0.5
-        var readings: [String: String] = [:]
-        if !proposals.isEmpty {
-            let regions = Dictionary(uniqueKeysWithValues: proposals.map { counter in
-                let box = counter.region
-                return (counter.key, CGRect(x: CGFloat(box.left) / CGFloat(width),
-                                            y: 1 - CGFloat(box.bottom) / CGFloat(height),
-                                            width: CGFloat(box.right - box.left) / CGFloat(width),
-                                            height: CGFloat(box.bottom - box.top) / CGFloat(height)))
-            }.filter { $0.1.width > 0 && $0.1.height > 0 && CGRect(x: 0, y: 0, width: 1, height: 1).contains($0.1) })
-            let ocrScale = min(1, 960 / extent.width)
-            let sharp = image.transformed(by: CGAffineTransform(scaleX: ocrScale, y: ocrScale))
-            if let source = imageContext.createCGImage(sharp, from: sharp.extent.integral) {
-                readings = (try? VisionOcr.recognize(source, regions: regions)) ?? [:]
-            }
+        let regions = Dictionary(uniqueKeysWithValues: proposals.map { counter in
+            let box = counter.region
+            return (counter.key, CGRect(x: CGFloat(box.left) / CGFloat(width),
+                                        y: 1 - CGFloat(box.bottom) / CGFloat(height),
+                                        width: CGFloat(box.right - box.left) / CGFloat(width),
+                                        height: CGFloat(box.bottom - box.top) / CGFloat(height)))
+        }.filter { $0.1.width > 0 && $0.1.height > 0 && CGRect(x: 0, y: 0, width: 1, height: 1).contains($0.1) })
+        let ocrScale = min(1, 960 / extent.width)
+        let sharp = image.transformed(by: CGAffineTransform(scaleX: ocrScale, y: ocrScale))
+        guard let source = imageContext.createCGImage(sharp, from: sharp.extent.integral) else {
+            apply(inventories + flow.observe(textByCounter: [:]))
+            return
+        }
+        let readings = (try? VisionOcr.recognize(source, regions: regions)) ?? [:]
+        for (key, region) in regions where readings[key]?.isEmpty == false || reviewCrops[key] == nil {
+            if let data = Self.reviewCrop(from: source, region: region) { reviewCrops[key] = data }
         }
         apply(inventories + flow.observe(textByCounter: readings))
+    }
+
+    private static func reviewCrop(from image: CGImage, region: CGRect) -> Data? {
+        let width = CGFloat(image.width), height = CGFloat(image.height)
+        let pixels = CGRect(x: region.minX * width, y: (1 - region.maxY) * height,
+                            width: region.width * width, height: region.height * height).integral
+        guard let crop = image.cropping(to: pixels) else { return nil }
+        let data = NSMutableData()
+        guard let output = CGImageDestinationCreateWithData(data as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(output, crop, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        return CGImageDestinationFinalize(output) ? data as Data : nil
     }
 
     private func analyzeBattle(_ image: CIImage) {
@@ -139,6 +156,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 capture.abbreviated.insert(reading.key)
             } else {
                 capture.abbreviated.remove(reading.key)
+                reviewCrops.removeValue(forKey: reading.key)
             }
             if let source = reading.abbreviatedSource {
                 var sources = capture.abbreviatedSources ?? [:]
@@ -152,7 +170,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         capture.instruction = instruction
         capture.updatedAt = Date()
         persist()
-        if changed { Notifier.shared.prompt(instruction) }
+        if changed && !flow.isInventorySettling { Notifier.shared.prompt(instruction) }
     }
 
     private func persist() {

@@ -1,12 +1,32 @@
 package eu.komars.forgescanner.automation
 
+import eu.komars.forgescanner.model.GameScreenKind
+import eu.komars.forgescanner.model.PixelRegion
 import java.io.File
 import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class GuidedRecordingFlowTest {
+    @Test fun inventoryWaitsForAStableViewAfterEveryMove() {
+        val inventory = RecordingInventory(GameScreenKind.PETS, "pets", 3, 40, 48, PixelRegion(0, 0, 40, 48), 8)
+        val before = IntArray(40 * 48) { 0x404040 }
+        val after = IntArray(40 * 48) { 0x707070 }
+
+        for (time in 100L..940L step 70) inventory.offer(40, 48, before, time)
+        assertTrue(inventory.isSettling)
+        inventory.offer(40, 48, before, 1010)
+        assertFalse(inventory.isSettling)
+        assertTrue(inventory.instruction().contains("wspólny rząd"))
+
+        inventory.offer(40, 48, after, 1080)
+        assertTrue(inventory.isSettling)
+        for (time in 1150L..1990L step 70) inventory.offer(40, 48, after, time)
+        assertFalse(inventory.isSettling)
+    }
+
     @Test fun ignoresUnrecognizedScreens() {
         val flow = GuidedRecordingFlow()
         assertTrue(flow.regions(360, 480, IntArray(360 * 480)).isEmpty())

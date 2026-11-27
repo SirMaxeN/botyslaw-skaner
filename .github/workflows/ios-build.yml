@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -20,8 +20,16 @@ jobs:
 
       - name: Check build tools
         run: |
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
+          xcode_info=$(xcodebuild -version)
+          sdk_version=$(xcrun --sdk iphoneos --show-sdk-version)
+          printf '%s\niOS SDK %s\n' "$xcode_info" "$sdk_version"
+          xcode_major=$(printf '%s\n' "$xcode_info" | awk '/^Xcode / { split($2, version, "."); print version[1] }')
+          sdk_major=${sdk_version%%.*}
+          if [[ ! $xcode_major =~ ^[0-9]+$ || ! $sdk_major =~ ^[0-9]+$ ]] ||
+             (( xcode_major < 27 || sdk_major < 27 )); then
+            echo "::error::App Store Connect requires Xcode 27 or later and iOS SDK 27 or later."
+            exit 1
+          fi
           brew install xcodegen
 
       - name: Test and build the shared framework

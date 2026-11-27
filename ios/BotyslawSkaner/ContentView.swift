@@ -73,6 +73,13 @@ struct ContentView: View {
                     ForEach(ResourceInput.fields) { field in
                         VStack(alignment: .leading) {
                             Text(field.title).font(.subheadline)
+                            if let data = capture?.reviewCrops?[field.id], let crop = UIImage(data: data) {
+                                Image(uiImage: crop)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(maxWidth: 320, maxHeight: 96, alignment: .leading)
+                                    .accessibilityLabel("Wycinek z gry dla pola \(field.title)")
+                            }
                             TextField(field.optional ? "Opcjonalnie" : "Wpisz liczbę", text: Binding(
                                 get: { entries[field.id, default: ""] },
                                 set: { entries[field.id] = $0; pendingUpload = nil; sent = false }
