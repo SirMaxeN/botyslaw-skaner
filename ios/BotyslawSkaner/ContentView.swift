@@ -57,13 +57,9 @@ struct ContentView: View {
                 Section("Skan zasobów") {
                     Label("Otwórz Forge Master w pionie. Pokaż ekran główny, a następnie wierzchowce, umiejętności i zwierzaki. Listy otwieraj od góry i przewijaj powoli z nakładającymi się rzędami. Drzewo technologii służy do odczytu fiolek.", systemImage: "list.number")
                         .listRowBackground(ScannerAppearance.panel)
-                    HStack {
-                        Text("Rozpocznij transmisję")
-                        Spacer()
-                        BroadcastButton().frame(width: 44, height: 44)
-                    }
+                    BroadcastControls()
                     .listRowBackground(ScannerAppearance.panel)
-                    Text("Zakończ transmisję w Centrum sterowania i wróć do Botysława. Jeśli nie pojawi się powiadomienie, nadal możesz przejść ręcznie przez wszystkie ekrany.")
+                    Text("Botysław odczytuje ekran na bieżąco. Po skanie wróć tutaj i zakończ transmisję. Jeśli zabraknie podpowiedzi, przejdź przez ekrany ręcznie.")
                         .listRowBackground(ScannerAppearance.panel)
                     if let capture {
                         Text(capture.active ? capture.instruction : "Transmisja zakończona. Sprawdź odczyt poniżej.")
@@ -127,6 +123,17 @@ struct ContentView: View {
             }
             .onAppear { RecordingStore.prepare(.resources); reloadCapture() }
             .onChange(of: scenePhase) { phase in if phase == .active { reloadCapture() } }
+            .task(id: capture?.active == true && scenePhase == .active) {
+                guard capture?.active == true, scenePhase == .active else { return }
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    guard !Task.isCancelled else { return }
+                    if let latest = RecordingStore.load(), !latest.active {
+                        reloadCapture()
+                        return
+                    }
+                }
+            }
         }
     }
 
@@ -189,7 +196,34 @@ struct ContentView: View {
     }
 }
 
-struct BroadcastButton: UIViewRepresentable {
+struct BroadcastControls: View {
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var screenCaptured = UIScreen.main.isCaptured
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(screenCaptured ? "Zakończ transmisję" : "Rozpocznij transmisję")
+                Spacer()
+                BroadcastButton().frame(width: 44, height: 44)
+                    .accessibilityLabel(screenCaptured ? "Otwórz systemowe zakończenie transmisji" : "Otwórz systemowe rozpoczęcie transmisji")
+            }
+            if screenCaptured {
+                Text("Stuknij ikonę po prawej i wybierz „Zatrzymaj transmisję”. Możesz też użyć czerwonego wskaźnika iPadOS.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in
+            screenCaptured = UIScreen.main.isCaptured
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { screenCaptured = UIScreen.main.isCaptured }
+        }
+    }
+}
+
+private struct BroadcastButton: UIViewRepresentable {
     func makeUIView(context: Context) -> RPSystemBroadcastPickerView {
         let picker = RPSystemBroadcastPickerView(frame: .zero)
         picker.preferredExtension = "com.sirmaxen.BotyslawSkaner.broadcast"

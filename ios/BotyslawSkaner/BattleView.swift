@@ -16,12 +16,8 @@ struct BattleView: View {
                     Text("Moja postać").tag(RecordingMode.mine)
                     Text("Przeciwnik").tag(RecordingMode.rival)
                 }
-                HStack {
-                    Text("Rozpocznij transmisję")
-                    Spacer()
-                    BroadcastButton().frame(width: 44, height: 44)
-                }
-                Text("Dla każdej postaci rozpocznij osobną transmisję. Otwórz profil, zatrzymaj się na łącznych obrażeniach i zdrowiu, a potem powoli przewiń bonusy. Zakończ transmisję w Centrum sterowania.")
+                BroadcastControls()
+                Text("Dla każdej postaci rozpocznij osobną transmisję. Otwórz profil, zatrzymaj się na łącznych obrażeniach i zdrowiu, a potem powoli przewiń bonusy. Wróć tutaj, żeby zakończyć transmisję.")
                 Button("Wczytaj ostatni odczyt", action: refresh)
             }
             Section("Moja postać") { BattleProfileEditor(draft: $mine) }
