@@ -1,0 +1,43 @@
+name: iOS build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ci/ios-xcode26]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check build tools
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          brew install xcodegen
+
+      - name: Test and build the shared framework
+        run: |
+          export JAVA_HOME="$(/usr/libexec/java_home -v 17)"
+          bash ./gradlew -PiosOnly :shared:jvmTest :shared:assembleBotyslawSharedReleaseXCFramework
+
+      - name: Generate the Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build the app and broadcast extension
+        run: |
+          xcodebuild -project ios/BotyslawSkaner.xcodeproj \
+            -scheme BotyslawSkaner -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build/ios-ci \
+            CODE_SIGNING_ALLOWED=NO build
+          test -d build/ios-ci/Build/Products/Release-iphoneos/BotyslawSkaner.app/PlugIns/BroadcastExtension.appex
