@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [ci/ios-xcode26]
-    tags: ['ios-testflight-*']
+    tags: ['ios-testflight-*', 'ios-screenshots-*']
 
 permissions:
   contents: read
@@ -63,11 +63,11 @@ jobs:
         run: bash ios/upload-testflight.sh
 
       - name: Capture App Store screenshots
-        if: startsWith(github.ref, 'refs/tags/ios-testflight-')
+        if: startsWith(github.ref, 'refs/tags/ios-testflight-') || startsWith(github.ref, 'refs/tags/ios-screenshots-')
         run: bash ios/capture-store-screenshots.sh
 
       - uses: actions/upload-artifact@v4
-        if: startsWith(github.ref, 'refs/tags/ios-testflight-')
+        if: startsWith(github.ref, 'refs/tags/ios-testflight-') || startsWith(github.ref, 'refs/tags/ios-screenshots-')
         with:
           name: app-store-screenshots
           path: build/ios-store-screenshots/*.jpg
