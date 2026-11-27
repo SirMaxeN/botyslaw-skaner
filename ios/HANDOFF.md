@@ -1,0 +1,120 @@
+# Botysław Skaner na iPhone’a i iPada
+
+## Praca z Windowsa
+
+Repozytorium to `SirMaxeN/botyslaw-skaner`, gałąź iOS to `ci/ios-xcode26`.
+Na Windowsie można edytować Swift, Kotlin i pliki CI, robić commity i wysyłać je
+na GitHuba oraz obsługiwać App Store Connect w przeglądarce. GitHub Actions buduje
+aplikację na standardowym runnerze `xcode-27`. Xcode na lokalnym Macu przydaje
+się do pracy z lokalnym symulatorem lub podpisywania poza CI. ReplayKit trzeba
+sprawdzić na urządzeniu.
+
+Standardowe runnery w repozytorium publicznym są bezpłatne. Kolejka macOS może
+wydłużyć start przebiegu. [Rozliczanie runnerów](https://docs.github.com/en/actions/how-tos/write-workflows/choose-where-workflows-run/choose-the-runner-for-a-job)
+
+Pobranie istniejącej gałęzi:
+
+```powershell
+git fetch origin
+git switch --track origin/ci/ios-xcode26
+```
+
+Jeśli gałąź jest już lokalna, użyj `git switch ci/ios-xcode26` i
+`git pull --ff-only`. Przed synchronizacją sprawdź, czy katalog roboczy jest czysty.
+
+## Kod i zakres
+
+- `ios/BotyslawSkaner` zawiera aplikację SwiftUI, a `ios/BroadcastExtension`
+  zawiera rozszerzenie ReplayKit. `ios/project.yml` jest specyfikacją XcodeGen.
+- Moduł Kotlin w `shared` odpowiada za geometrię, odczyty, liczenie list i
+  symulację. Skan działa podczas transmisji. Użytkownik ręcznie zmienia ekrany gry
+  i przewija po sygnale. Po powrocie może zakończyć transmisję przez systemowe
+  sterowanie oraz przejrzeć odczyty i lokalne wycinki liczników.
+- Aplikacja zawiera skan zasobów, symulator 1 na 1, parowanie i synchronizację
+  z Discordem, listę wspierających z serwera i stopkę Buy Me a Coffee. Po
+  sparowaniu przesyła tekstowe migawki diagnostyczne ostatnich odczytów zasobów
+  i profili do `POST /mobile/logs`. Obrazy i wycinki nie są częścią tego żądania.
+- Androidowe nakładki, automatyczne gesty oraz osobne moduły klanu i wojny nie
+  wchodzą w zakres tej wersji Apple. Interfejs używa wspólnej palety, a transmisją
+  steruje systemowy interfejs iOS.
+- Minimalna wersja systemu w projekcie to iOS/iPadOS 16. Apple wymaga SDK 27
+  dla nowych wysyłek od kwietnia 2027 r. Workflow już sprawdza Xcode i SDK ≥ 27.
+
+## Build, TestFlight i materiały sklepu
+
+Workflow to `.github/workflows/ios-build.yml`. Push na gałąź iOS uruchamia
+testy JVM, kompilację współdzielonego XCFrameworka i kompilację obu targetów
+bez podpisu. Push unikalnego tagu `ios-testflight-*` uruchamia również
+`ios/upload-testflight.sh`, który podpisuje oba targety, eksportuje archiwum i
+wysyła IPA do App Store Connect. Po wysyłce `ios/capture-store-screenshots.sh`
+robi zrzuty iPhone’a, iPada i iPhone’a Duo. Pliki są w artefakcie
+`app-store-screenshots` przebiegu. Twórz tag wysyłki po decyzji o nowym buildzie.
+Tag `ios-screenshots-*` uruchamia kompilację i zrzuty bez wysyłki do TestFlight.
+
+```powershell
+git tag ios-testflight-NAZWA-WYDANIA
+git push origin refs/tags/ios-testflight-NAZWA-WYDANIA
+gh run list --workflow ios-build.yml --limit 5
+```
+
+Wersja marketingowa to `0.1.0`, numer buildu to `1000 + GITHUB_RUN_NUMBER`.
+App Store Connect pokazuje build po przetworzeniu. Wysłanie do TestFlight i
+dodanie do grupy zewnętrznej to osobne kroki. Grupa `Testy iPad` ma testerkę
+przypisaną do konta używanego na iPadzie. Build 1008 został zgłoszony do Beta App
+Review z automatycznym powiadomieniem po zatwierdzeniu.
+
+Przebieg [0.1.0 (1018)](https://github.com/SirMaxeN/botyslaw-skaner/actions/runs/46078309392)
+przeszedł testy Kotlin i kompilację obu targetów w Xcode 27 oraz wysłał
+podpisany build do TestFlight. Grupa `Testy iPad` ma osobno zgłoszony build
+1008. Sprawdź aktualny stan recenzji przed dodaniem 1018 do grupy.
+Zrzuty bez okna zgody na powiadomienia przygotowuje osobny
+[przebieg materiałów sklepu](https://github.com/SirMaxeN/botyslaw-skaner/actions/runs/46079479003).
+
+- Apple App ID w App Store Connect to `6840121507`.
+- Bundle ID aplikacji to `com.sirmaxen.BotyslawSkaner`, a rozszerzenia
+  `com.sirmaxen.BotyslawSkaner.broadcast`. Oba używają App Group
+  `group.com.sirmaxen.BotyslawSkaner`.
+- W szkicu karty sklepu ustawiono cenę bezpłatną z Polską jako krajem bazowym.
+  Publiczne wydanie wymaga uzupełnienia metadanych, informacji o prywatności
+  (w tym diagnostyki Apple), regionów dostępności i zrzutów z urządzeń.
+- Ikona jest już w `ios/BotyslawSkaner/Assets.xcassets/AppIcon.appiconset`.
+  Apple pobiera ją z buildu. Zrzuty do karty wgrywa się osobno w App Store Connect.
+- [TestFlight](https://appstoreconnect.apple.com/apps/6840121507/testflight)
+  · [GitHub Actions](https://github.com/SirMaxeN/botyslaw-skaner/actions)
+  · [Rozmiary zrzutów Apple](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/)
+
+## Podpisywanie i kopia zapasowa
+
+Na prywatnym Dysku Google właściciela otwórz **Mój dysk → AppleBackup** i pobierz
+`Botyslaw-Apple-Backup-2026-11-27.dmg`. Obok jest `README.md` z treścią
+`[apple]`. Obraz DMG szyfrowano AES-256 i sprawdzono jego integralność.
+Hasło jest przechowywane osobno przez właściciela. Na Macu otwórz obraz w
+Finderze i wpisz hasło. W kopii są certyfikat Apple Distribution, prywatny
+klucz i CSR, PKCS#12 z osobnym hasłem, profile aplikacji i ReplayKit oraz klucz
+API App Store Connect pobrany jednorazowo z portalu. Certyfikat i oba profile
+utworzono do 27 listopada 2027 r. Przed ich wygaśnięciem odnów podpis w CI.
+
+Na Macu lokalny komplet jest w ignorowanym przez Git
+`.local/apple-distribution/`. Kopia DMG znajduje się również w
+`.local/apple-backup/`. Repozytorium jest publiczne. Trzymaj surowe
+poświadczenia poza Gitem i czatem. Do pracy na Windowsie wystarczą
+istniejące ustawienia GitHub Actions. Nie trzeba otwierać kopii kluczy.
+
+- GitHub Actions Secrets: `ASC_API_KEY`, `IOS_DISTRIBUTION_P12`,
+  `IOS_DISTRIBUTION_PASSWORD`, `IOS_APP_PROFILE`, `IOS_REPLAYKIT_PROFILE`.
+- GitHub Actions Variables: `APPLE_TEAM_ID`, `ASC_API_KEY_ID`, `ASC_API_ISSUER`.
+- Klucz API ma rolę Developer i służy do wysyłania buildów. Beta App Review
+  oraz zarządzanie testerami odbywa się w App Store Connect.
+
+## Pierwszy test na iPadzie i iPhonie
+
+1. Poczekaj na zaproszenie TestFlight po zatwierdzeniu bety. Otwórz wiadomość
+   na testowanym urządzeniu i wybierz View in TestFlight, a następnie Install.
+2. Włącz powiadomienia, rozpocznij transmisję skanera i przejdź do Forge Master.
+   Sprawdź podpowiedzi, w szczególności kolejne partie listy wierzchowców i jajek.
+3. Wróć do skanera, zatrzymaj transmisję i sprawdź wyniki oraz wycinki. Jeśli
+   picker systemowy nie pozwoli zakończyć transmisji, użyj czerwonego wskaźnika
+   systemu lub Centrum sterowania.
+4. Przed sprawdzaniem wysyłki do serwera weź pod uwagę, że sparowanie konta
+   testowego może zastąpić wcześniejszą sesję tego konta. Zanotuj model,
+   wersję systemu, etap skanu i zachowanie powiadomień.
