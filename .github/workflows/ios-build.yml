@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [ci/ios-xcode26]
+    tags: ['ios-testflight-*']
 
 permissions:
   contents: read
@@ -39,3 +40,16 @@ jobs:
             -destination 'generic/platform=iOS' -derivedDataPath build/ios-ci \
             CODE_SIGNING_ALLOWED=NO build
           test -d build/ios-ci/Build/Products/Release-iphoneos/BotyslawSkaner.app/PlugIns/BroadcastExtension.appex
+
+      - name: Sign and upload to TestFlight
+        if: startsWith(github.ref, 'refs/tags/ios-testflight-')
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          ASC_API_KEY_ID: ${{ vars.ASC_API_KEY_ID }}
+          ASC_API_ISSUER: ${{ vars.ASC_API_ISSUER }}
+          ASC_API_KEY: ${{ secrets.ASC_API_KEY }}
+          IOS_DISTRIBUTION_P12: ${{ secrets.IOS_DISTRIBUTION_P12 }}
+          IOS_DISTRIBUTION_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_PASSWORD }}
+          IOS_APP_PROFILE: ${{ secrets.IOS_APP_PROFILE }}
+          IOS_REPLAYKIT_PROFILE: ${{ secrets.IOS_REPLAYKIT_PROFILE }}
+        run: bash ios/upload-testflight.sh
