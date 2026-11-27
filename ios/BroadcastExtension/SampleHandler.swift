@@ -135,7 +135,18 @@ final class SampleHandler: RPBroadcastSampleHandler {
         guard !confirmed.isEmpty || capture.instruction != instruction else { return }
         for reading in confirmed {
             capture.values[reading.key] = reading.value
-            if reading.abbreviated { capture.abbreviated.insert(reading.key) }
+            if reading.abbreviated {
+                capture.abbreviated.insert(reading.key)
+            } else {
+                capture.abbreviated.remove(reading.key)
+            }
+            if let source = reading.abbreviatedSource {
+                var sources = capture.abbreviatedSources ?? [:]
+                sources[reading.key] = source
+                capture.abbreviatedSources = sources
+            } else {
+                capture.abbreviatedSources?.removeValue(forKey: reading.key)
+            }
         }
         let changed = capture.instruction != instruction
         capture.instruction = instruction

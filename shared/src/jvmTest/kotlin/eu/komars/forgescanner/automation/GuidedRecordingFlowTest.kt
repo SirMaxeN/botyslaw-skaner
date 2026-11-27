@@ -27,7 +27,7 @@ class GuidedRecordingFlowTest {
         assertTrue(frame("coins" to "2.12m", "gems" to "7 8").isEmpty())
         assertTrue(frame("coins" to "2.13m").isEmpty())
         assertTrue(frame("coins" to "2.12m", "gems" to "7").isEmpty())
-        assertEquals(listOf(RecordingValue("coins", 2_120_000, true), RecordingValue("gems", 7, false)),
+        assertEquals(listOf(RecordingValue("coins", 2_120_000, true, "2.12m"), RecordingValue("gems", 7, false)),
             frame("coins" to "2.12m", "gems" to "7"))
         assertTrue(frame("coins" to "2.12m", "gems" to "7").isEmpty())
     }

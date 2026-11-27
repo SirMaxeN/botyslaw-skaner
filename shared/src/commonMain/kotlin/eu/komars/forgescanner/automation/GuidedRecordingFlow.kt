@@ -8,7 +8,7 @@ import eu.komars.forgescanner.model.ScanSession
 import eu.komars.forgescanner.model.TopCounters
 
 data class RecordingCounter(val key: String, val region: PixelRegion)
-data class RecordingValue(val key: String, val value: Long, val abbreviated: Boolean)
+data class RecordingValue(val key: String, val value: Long, val abbreviated: Boolean, val abbreviatedSource: String? = null)
 
 /** Read-only resource capture. The player controls game navigation; the UI reviews values before sync. */
 class GuidedRecordingFlow {
@@ -88,9 +88,12 @@ class GuidedRecordingFlow {
             if (counter.key.endsWith("_cost") || counter.key == "skill_cost_x5") {
                 if (amount == 0L || parsed.abbreviated) return@mapNotNull null
             }
-            RecordingValue(counter.key, amount, parsed.abbreviated)
+            RecordingValue(counter.key, amount, parsed.abbreviated, parsed.source.takeIf { parsed.abbreviated })
         }.associateBy { it.key }
-        val confirmed = values.values.filter { it == previous[it.key] && it.key !in accepted }
+        val confirmed = values.values.filter { reading ->
+            val prior = previous[reading.key]
+            prior != null && prior.value == reading.value && prior.abbreviated == reading.abbreviated && reading.key !in accepted
+        }
         confirmed.forEach { accepted[it.key] = it }
         previous = values
         return confirmed

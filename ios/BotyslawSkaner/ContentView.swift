@@ -84,7 +84,8 @@ struct ContentView: View {
                             .keyboardType(.numberPad)
                             .accessibilityLabel(field.title)
                             if capture?.abbreviated.contains(field.id) == true {
-                                Text(field.id == "mounts" || field.id == "pets" ? "Koniec listy nie został potwierdzony. Sprawdź wynik." : "Gra pokazała wartość zaokrągloną.").font(.caption).foregroundStyle(.secondary)
+                                Text(readingNote(for: field.id, capture: capture))
+                                    .font(.caption).foregroundStyle(.secondary)
                             }
                         }
                         .listRowBackground(ScannerAppearance.panel)
@@ -127,6 +128,16 @@ struct ContentView: View {
             .onAppear { RecordingStore.prepare(.resources); reloadCapture() }
             .onChange(of: scenePhase) { phase in if phase == .active { reloadCapture() } }
         }
+    }
+
+    private func readingNote(for field: String, capture: ResourceCapture?) -> String {
+        if field == "mounts" || field == "pets" {
+            return "Koniec listy nie został potwierdzony. Sprawdź wynik."
+        }
+        if let source = capture?.abbreviatedSources?[field] {
+            return "W grze: \(source)"
+        }
+        return "Gra pokazała wartość zaokrągloną."
     }
 
     private func reloadCapture() {
