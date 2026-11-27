@@ -1,11 +1,20 @@
 import SwiftUI
 import ReplayKit
 
-private enum ScannerAppearance {
+enum ScannerAppearance {
     // iOS counterparts of the Android palette. The broadcast button itself is drawn by iPadOS.
     static let background = Color(red: 11 / 255, green: 17 / 255, blue: 29 / 255)
     static let panel = Color(red: 18 / 255, green: 28 / 255, blue: 45 / 255)
     static let accent = Color(red: 114 / 255, green: 216 / 255, blue: 181 / 255)
+}
+
+extension View {
+    func scannerListStyle() -> some View {
+        scrollContentBackground(.hidden)
+            .background(ScannerAppearance.background)
+            .tint(ScannerAppearance.accent)
+            .preferredColorScheme(.dark)
+    }
 }
 
 private struct ResourceInput: Identifiable {
@@ -40,6 +49,8 @@ struct ContentView: View {
     @State private var busy = false
     @State private var pendingUpload: Submission?
     @State private var sent = false
+    @State private var supporters = Supporters.cached()
+    @State private var showSupporters = false
 
     private struct Submission {
         let values: [String: Int64]
@@ -106,22 +117,20 @@ struct ContentView: View {
                     Button("Połącz", action: pair)
                         .disabled(busy || pairingCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .listRowBackground(ScannerAppearance.panel)
-                }
-                Section {
-                    Text("Tworzone przez SirMaxeN").font(.caption)
-                        .listRowBackground(ScannerAppearance.panel)
-                    Text("Botysław jest darmowy. Jeśli chcesz wesprzeć rozwój aplikacji i utrzymanie serwera, możesz postawić mi kawę.")
+                    Text("Po sparowaniu Botysław wysyła na serwer tekstową diagnostykę skanów.")
                         .font(.footnote)
                         .listRowBackground(ScannerAppearance.panel)
-                    Link("☕ Postaw mi kawę", destination: URL(string: "https://buymeacoffee.com/sirmaxen")!)
-                        .listRowBackground(ScannerAppearance.panel)
                 }
+                if !supporters.names.isEmpty {
+                    Section {
+                        Button("Wspierający") { showSupporters = true }
+                            .listRowBackground(ScannerAppearance.panel)
+                    }
+                }
+                SupportFooter()
             }
             .disabled(busy)
-            .scrollContentBackground(.hidden)
-            .background(ScannerAppearance.background)
-            .tint(ScannerAppearance.accent)
-            .preferredColorScheme(.dark)
+            .scannerListStyle()
             .navigationTitle("Botysław Skaner")
             .alert("Botysław Skaner", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
                 Button("OK") { message = nil }
@@ -130,6 +139,18 @@ struct ContentView: View {
             }
             .onAppear { RecordingStore.prepare(.resources); reloadCapture() }
             .onChange(of: scenePhase) { phase in if phase == .active { reloadCapture() } }
+            .task { await refreshSupporters() }
+            .sheet(isPresented: $showSupporters) {
+                NavigationStack {
+                    List(supporters.names, id: \.self) { name in
+                        Text(name).listRowBackground(ScannerAppearance.panel)
+                    }
+                    .scannerListStyle()
+                    .navigationTitle(supporters.title)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { Button("Zamknij") { showSupporters = false } }
+                }
+            }
             .task(id: capture?.active == true && scenePhase == .active) {
                 guard capture?.active == true, scenePhase == .active else { return }
                 while !Task.isCancelled {
@@ -144,6 +165,19 @@ struct ContentView: View {
         }
     }
 
+    private func refreshSupporters() async {
+        if let fresh = await SyncClient.shared.supporters() {
+            supporters = fresh
+            RecordingStore.defaults?.set(try? JSONEncoder().encode(fresh), forKey: "supporters-list")
+        }
+        guard !ProcessInfo.processInfo.arguments.contains("--store-screenshot"),
+              !supporters.names.isEmpty,
+              let defaults = RecordingStore.defaults,
+              defaults.string(forKey: "supporters-intro") != supporters.introKey else { return }
+        defaults.set(supporters.introKey, forKey: "supporters-intro")
+        showSupporters = true
+    }
+
     private func readingNote(for field: String, capture: ResourceCapture?) -> String {
         if field == "mounts" || field == "pets" {
             return "Koniec listy nie został potwierdzony. Sprawdź wynik."
@@ -155,12 +189,23 @@ struct ContentView: View {
     }
 
     private func reloadCapture() {
-        guard let latest = RecordingStore.load(),
-              latest.updatedAt != capture?.updatedAt || latest.active != capture?.active else { return }
+        guard let latest = RecordingStore.load() else { return }
+        if !latest.active {
+            let diagnostic = ResourceDiagnostic(values: latest.values, uncertain: latest.abbreviated.sorted(),
+                                                observedAt: latest.updatedAt)
+            Task { await SyncClient.shared.uploadDiagnostic(diagnostic, mode: .resources, observedAt: latest.updatedAt) }
+        }
+        guard latest.updatedAt != capture?.updatedAt || latest.active != capture?.active else { return }
         capture = latest
         entries = latest.values.mapValues { String($0) }
         pendingUpload = nil
         sent = false
+    }
+
+    private struct ResourceDiagnostic: Encodable {
+        let values: [String: Int64]
+        let uncertain: [String]
+        let observedAt: Date
     }
 
     private func pair() {

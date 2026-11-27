@@ -20,15 +20,25 @@ struct BattleView: View {
                 Text("Dla każdej postaci rozpocznij osobną transmisję. Otwórz profil, zatrzymaj się na łącznych obrażeniach i zdrowiu, a potem powoli przewiń bonusy. Wróć tutaj, żeby zakończyć transmisję.")
                 Button("Wczytaj ostatni odczyt", action: refresh)
             }
-            Section("Moja postać") { BattleProfileEditor(draft: $mine) }
-            Section("Przeciwnik") { BattleProfileEditor(draft: $rival) }
+            .listRowBackground(ScannerAppearance.panel)
+            Section("Moja postać") {
+                BattleProfileEditor(draft: $mine)
+            }
+            .listRowBackground(ScannerAppearance.panel)
+            Section("Przeciwnik") {
+                BattleProfileEditor(draft: $rival)
+            }
+            .listRowBackground(ScannerAppearance.panel)
             Section("Wynik") {
                 Button("Symuluj walkę 1 na 1", action: simulate)
                 if let result { Text(result) }
                 Text("Model korzysta z zatwierdzonych danych obu postaci. Uzupełnij broń, wyposażenie, umiejętności i wróżkę oraz bonusy, których skan nie odczytał.")
                     .font(.footnote)
             }
+            .listRowBackground(ScannerAppearance.panel)
+            SupportFooter()
         }
+        .scannerListStyle()
         .navigationTitle("Symulacja walki")
         .onAppear { prepare(); refresh() }
         .onChange(of: selected) { _ in prepare() }
@@ -41,7 +51,9 @@ struct BattleView: View {
 
     private func refresh() {
         for mode in [RecordingMode.mine, .rival] {
-            guard let scan = RecordingStore.loadBattle(mode), captured[mode] != scan.updatedAt else { continue }
+            guard let scan = RecordingStore.loadBattle(mode) else { continue }
+            Task { await SyncClient.shared.uploadDiagnostic(scan, mode: mode, observedAt: scan.updatedAt) }
+            guard captured[mode] != scan.updatedAt else { continue }
             if mode == .mine { mine.read(scan) } else { rival = BattleDraft(); rival.read(scan) }
             captured[mode] = scan.updatedAt
             result = nil

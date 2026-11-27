@@ -2,7 +2,7 @@
 
 Wersja testowa na iPhone’a i iPada obejmuje skan zasobów, liczenie przewijanych list, wysyłkę na Discorda i symulację walki 1 na 1. Gracz uruchamia transmisję systemową i ręcznie otwiera oraz przewija widoki według podpowiedzi. Brakujące lub niepewne odczyty można poprawić przed użyciem. Zakres i ograniczenia opisuje [plan](PLAN.md).
 
-Odczyty analizujemy podczas transmisji. Dane odczytu trafiają do App Group, a klucz parowania do systemowego pęku kluczy aplikacji. Po zakończeniu skanu zasobów przy niepotwierdzonych lub przybliżonych odczytach można zobaczyć wycinki wykrytych liczników. Wycinki są lokalne i zastępuje je kolejny skan zasobów. Pełne klatki nie są zapisywane. Po zatwierdzeniu na Discorda trafiają tylko wartości.
+Odczyty analizujemy podczas transmisji. Dane odczytu trafiają do App Group, a klucz parowania do systemowego pęku kluczy aplikacji. Po zakończeniu skanu zasobów przy niepotwierdzonych lub przybliżonych odczytach można zobaczyć wycinki wykrytych liczników. Wycinki są lokalne i zastępuje je kolejny skan zasobów. Pełne klatki nie są zapisywane. Po sparowaniu aplikacja wysyła tekstową diagnostykę odczytu do serwera bota. Aktualizacja zasobów na Discordzie wymaga osobnego zatwierdzenia.
 
 ## 1. Przenieś źródła na Maca
 

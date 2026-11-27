@@ -20,6 +20,40 @@ final class SyncClient {
         let name: String
     }
 
+    private var pendingDiagnostics = Set<RecordingMode>()
+
+    @MainActor
+    func uploadDiagnostic<T: Encodable>(_ snapshot: T, mode: RecordingMode, observedAt: Date) async {
+        let stampKey = "diagnostic-upload-\(mode.rawValue)"
+        guard let defaults = RecordingStore.defaults,
+              observedAt.timeIntervalSince1970 > defaults.double(forKey: stampKey),
+              let credential = try? JSONDecoder().decode(Credential.self, from: credentialData()),
+              let data = try? JSONEncoder().encode(snapshot),
+              let text = String(data: data, encoding: .utf8),
+              pendingDiagnostics.insert(mode).inserted else { return }
+        defer { pendingDiagnostics.remove(mode) }
+        do {
+            _ = try await post("logs", body: ["files": [[
+                "path": "ext/logs/ios-\(mode.rawValue).json",
+                "append": false,
+                "content": text,
+            ]]], token: credential.token)
+            defaults.set(observedAt.timeIntervalSince1970, forKey: stampKey)
+        } catch {
+            // The next foreground refresh can retry this idempotent snapshot.
+        }
+    }
+
+    func supporters() async -> Supporters? {
+        var request = URLRequest(url: base.appendingPathComponent("supporters"), timeoutInterval: 6)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              data.count <= 256 * 1024,
+              let supporters = try? JSONDecoder().decode(Supporters.self, from: data) else { return nil }
+        return supporters
+    }
+
     func pair(code: String) async throws -> String {
         let reply = try await post("pair", body: ["code": code], token: nil)
         let credential = try JSONDecoder().decode(Credential.self, from: reply)

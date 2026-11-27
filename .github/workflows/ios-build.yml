@@ -12,7 +12,7 @@ permissions:
 jobs:
   build:
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,6 +48,17 @@ jobs:
             -destination 'generic/platform=iOS' -derivedDataPath build/ios-ci \
             CODE_SIGNING_ALLOWED=NO build
           test -d build/ios-ci/Build/Products/Release-iphoneos/BotyslawSkaner.app/PlugIns/BroadcastExtension.appex
+
+      - name: Capture App Store screenshots
+        if: startsWith(github.ref, 'refs/tags/ios-testflight-')
+        run: bash ios/capture-store-screenshots.sh
+
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/ios-testflight-')
+        with:
+          name: app-store-screenshots
+          path: build/ios-store-screenshots/*.jpg
+          if-no-files-found: error
 
       - name: Sign and upload to TestFlight
         if: startsWith(github.ref, 'refs/tags/ios-testflight-')

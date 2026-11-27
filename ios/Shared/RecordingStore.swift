@@ -30,7 +30,7 @@ enum RecordingStore {
         return container.appendingPathComponent(filename)
     }
 
-    private static var defaults: UserDefaults? { UserDefaults(suiteName: group) }
+    static var defaults: UserDefaults? { UserDefaults(suiteName: group) }
 
     @discardableResult
     static func prepare(_ mode: RecordingMode) -> Bool {
