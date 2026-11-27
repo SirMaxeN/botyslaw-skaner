@@ -14,6 +14,20 @@ Do tego uruchomienia nie są potrzebne katalogi `.signing`, `.local`, `.gradle`,
 
 Framework obejmuje urządzenia iOS (ARM64) oraz symulatory na Macach Apple Silicon
 (ARM64) i Intel (x86_64).
+Generator zapisuje format projektu zgodny z Xcode 14.2.
+
+Lokalny zespół podpisywania można zapisać w pliku
+`.local/ios-signing.xcconfig` w katalogu głównym repozytorium:
+
+```xcconfig
+DEVELOPMENT_TEAM = TWOJ_TEAM_ID
+```
+
+Plik jest ignorowany przez Git. Wczytują go oba targety przez
+`ios/Signing.xcconfig`, również po ponownym uruchomieniu XcodeGen.
+Personal Team nie obsługuje wymaganych App Groups; samo wskazanie zespołu
+nie odblokowuje testu transmisji na urządzeniu. Symulator można budować
+bez podpisywania (`CODE_SIGNING_ALLOWED=NO`).
 
 1. Zainstaluj Xcode obsługujący wersję iPadOS na tablecie. Otwórz go raz, żeby zakończyć instalację komponentów. Potrzebne są też JDK 17 i XcodeGen. Jeśli używasz Homebrew, zainstalujesz XcodeGen przez `brew install xcodegen`.
 2. W Terminalu, w katalogu `botyslaw-skaner`, uruchom:

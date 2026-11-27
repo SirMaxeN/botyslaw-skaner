@@ -1,6 +1,11 @@
 # XcodeGen spec: on a Mac run `xcodegen generate` in this folder to create BotyslawSkaner.xcodeproj.
 name: BotyslawSkaner
+configFiles:
+  Debug: Signing.xcconfig
+  Release: Signing.xcconfig
 options:
+  xcodeVersion: "14.2"
+  projectFormat: xcode14_0
   bundleIdPrefix: com.sirmaxen
   deploymentTarget:
     iOS: "16.0"
@@ -10,7 +15,7 @@ settings:
     CURRENT_PROJECT_VERSION: "3"
     TARGETED_DEVICE_FAMILY: "1,2"
     SWIFT_VERSION: "5.0"
-    DEVELOPMENT_TEAM: "" # set in Xcode (Signing & Capabilities) after creating the Apple Developer account
+    CODE_SIGN_STYLE: Automatic
 targets:
   BotyslawSkaner:
     type: application
