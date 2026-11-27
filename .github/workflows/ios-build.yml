@@ -1,9 +1,7 @@
 name: iOS build
 
 on:
-  workflow_dispatch:
   push:
-    branches: [ci/ios-xcode26]
     tags: ['ios-testflight-*', 'ios-screenshots-*']
 
 permissions:

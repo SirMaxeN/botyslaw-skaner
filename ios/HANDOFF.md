@@ -42,14 +42,15 @@ Jeśli gałąź jest już lokalna, użyj `git switch ci/ios-xcode26` i
 
 ## Build, TestFlight i materiały sklepu
 
-Workflow to `.github/workflows/ios-build.yml`. Push na gałąź iOS uruchamia
-testy JVM, kompilację współdzielonego XCFrameworka i kompilację obu targetów
-bez podpisu. Push unikalnego tagu `ios-testflight-*` uruchamia również
-`ios/upload-testflight.sh`, który podpisuje oba targety, eksportuje archiwum i
-wysyła IPA do App Store Connect. Po wysyłce `ios/capture-store-screenshots.sh`
-robi zrzuty iPhone’a, iPada i iPhone’a Duo. Pliki są w artefakcie
-`app-store-screenshots` przebiegu. Twórz tag wysyłki po decyzji o nowym buildzie.
-Tag `ios-screenshots-*` uruchamia kompilację i zrzuty bez wysyłki do TestFlight.
+The iOS workflow is `.github/workflows/ios-build.yml`. Ordinary branch pushes
+do not start it. After the next signed build is approved, push a unique
+`ios-testflight-*` tag from the intended commit on the iOS branch. The workflow
+runs the JVM tests, builds the shared XCFramework, compiles both targets, then
+signs and uploads the IPA to TestFlight using `ios/upload-testflight.sh`.
+
+After the upload, the workflow captures screenshots and publishes them as
+`app-store-screenshots`. To capture screenshots without uploading a build,
+push a unique `ios-screenshots-*` tag instead.
 
 ```powershell
 git tag ios-testflight-NAZWA-WYDANIA
