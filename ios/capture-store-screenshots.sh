@@ -38,7 +38,7 @@ else:
     trap 'xcrun simctl shutdown "$device" >/dev/null 2>&1 || true' EXIT
     xcrun simctl boot "$device"
     xcrun simctl bootstatus "$device" -b
-    xcrun simctl status_bar "$device" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryState unplugged --batteryLevel 100
+    xcrun simctl status_bar "$device" override --time '9:41' || true
     xcrun simctl install "$device" "$app"
     xcrun simctl privacy "$device" grant notifications "$bundle" 2>/dev/null || true
     xcrun simctl launch "$device" "$bundle" --store-screenshot
