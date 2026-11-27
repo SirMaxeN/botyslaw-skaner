@@ -31,6 +31,38 @@ class BattleSetupGeometryTest {
         assertTrue(result.regions.getValue("bonuses").bottom<520)
         assertFalse(result.regions.containsKey("open"))
     }
+    /**
+     * Game themes change window colours (PiasekHIT, 2026-11-20: white card on a green screen). The card is found from
+     * the equipment icons, whatever its colour.
+     */
+    @Test fun profileCardOfAnyThemeColourIsRecognizedByItsEquipment() {
+        for(card in listOf(0xffffffff,0xfff3e7cf,0xff2b3a55,0xffd9f0ff).map { it.toInt() }) {
+            val p=IntArray(w*h) { 0xff3c702f.toInt() }
+            fill(p,12,35,348,610,card);cards(p,210)
+            fill(p,24,520,95,555,0xffff5158.toInt())
+            val result=BattleSetupGeometry(w,h,p).detect()
+            assertTrue("card ${Integer.toHexString(card)}",result.profile)
+            assertEquals(24,result.regions.getValue("weapon").left)
+            assertEquals(270,result.regions.getValue("weapon").top)
+            assertFalse(result.regions.containsKey("open"))
+        }
+        // A flat area that is not a centred card with margins is not a profile.
+        val side=IntArray(w*h) { 0xff3c702f.toInt() }
+        fill(side,0,35,250,610,0xffffffff.toInt());cards(side,210)
+        assertFalse(BattleSetupGeometry(w,h,side).detect().profile)
+        val full=IntArray(w*h) { 0xffffffff.toInt() };cards(full,210)
+        assertFalse(BattleSetupGeometry(w,h,full).detect().profile)
+    }
+    @Test fun weaponTooltipOfAnyThemeColourIsNotAProfile() {
+        for(tooltip in listOf(0xffffffff,0xfff3e7cf,0xff7a3b3b).map { it.toInt() }) {
+            val p=IntArray(w*h) { 0xff15211b.toInt() }
+            fill(p,20,180,340,302,tooltip)
+            val result=BattleSetupGeometry(w,h,p).detect()
+            assertFalse(result.profile)
+            assertEquals("tooltip ${Integer.toHexString(tooltip)}",20,result.panel?.left)
+            assertEquals(302,result.panel!!.bottom)
+        }
+    }
     @Test fun profileWithCoveredUpperEquipmentUsesThePreviewAndLowerRow() {
         val pixels=IntArray(w*h) {0xff111111.toInt()}
         fill(pixels,12,70,348,610,0xff44495c.toInt())
@@ -95,13 +127,25 @@ class BattleSetupGeometryTest {
         val p=IntArray(w*h) { 0xfff4f4f4.toInt() };cards(p,40)
         assertFalse(BattleSetupGeometry(w,h,p).detect().regions.containsKey("open"))
     }
+    @Test fun capturedUnarmedProfileKeepsItsStatsAndBonusRegions() {
+        val path=System.getenv("BATTLE_SETUP_UNARMED")
+        assumeTrue("Optional unarmed profile capture",!path.isNullOrBlank())
+        val frame=readFrame(path!!)
+        val layout=BattleSetupGeometry(frame.width,frame.height,frame.pixels).detect()
+        assertTrue(layout.profile)
+        assertTrue(layout.weaponAbsent)
+        assertTrue(layout.regions.keys.containsAll(listOf("header","weapon","bonuses","skill1","fairy")))
+        assertEquals(false,BattleText.weapon(BattleText.NO_WEAPON))
+    }
     @Test fun privateUserScreensHaveProfileAndWeaponProposals() {
-        val paths=System.getenv("BATTLE_SETUP_PROFILES")?.split(';').orEmpty()
+        val paths=System.getenv("BATTLE_SETUP_PROFILES")?.split(';').orEmpty() +
+            listOfNotNull(System.getenv("BATTLE_SETUP_OPPONENT"))
         assumeTrue("Optional user screenshots",paths.isNotEmpty())
         paths.forEach { path ->
             val image=readFrame(path); val pixels=image.pixels
             val found=BattleSetupGeometry(image.width,image.height,pixels).detect()
             assertTrue("Profile not recognized: ${File(path).name}",found.profile)
+            if (path==System.getenv("BATTLE_SETUP_OPPONENT")) assertFalse(found.weaponAbsent)
             assertTrue(found.regions.containsKey("weapon"));assertTrue(found.regions.containsKey("bonuses"))
             val weapon=found.regions.getValue("weapon")
             assertTrue(weapon.left<image.width*.3 && weapon.top>image.height*.25)

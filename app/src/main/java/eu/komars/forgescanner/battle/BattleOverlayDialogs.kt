@@ -22,11 +22,12 @@ class BattleOverlayDialogs(private val context:Context,private val onMinimized:(
     private var opponent:JSONObject?=null
     private var opponentDraft:JSONObject?=null
     private var externalDraft:JSONObject?=null
+    private var externalProblem:String?=null
     private var externalSaved:((JSONObject)->Unit)?=null
     init { if(resetSessionOnCreate)resetOpponentSession() }
     private var externalCancelled:(()->Unit)?=null
     /** [onCancelled] (optional) resumes the roster scan when the player skips this profile. */
-    fun reviewExternal(value:JSONObject,onCancelled:(()->Unit)?=null,onSaved:(JSONObject)->Unit) {externalDraft=value;externalSaved=onSaved;externalCancelled=onCancelled;review("external") {}}
+    fun reviewExternal(value:JSONObject,onCancelled:(()->Unit)?=null,problem:String?=null,onSaved:(JSONObject)->Unit) {externalDraft=value;externalProblem=problem;externalSaved=onSaved;externalCancelled=onCancelled;review("external") {}}
     fun resetOpponentSession() { opponent=null;opponentDraft=null;prefs.edit().remove("opponent").remove("draft_opponent").remove("hasCompletedSimulation").apply() }
     fun clearOpponentDraft() { opponentDraft=null }
     fun hasOpponent()=opponent!=null
@@ -158,15 +159,36 @@ class BattleOverlayDialogs(private val context:Context,private val onMinimized:(
         val o=draft(side) ?: saved(side)
         if(o==null) { Toast.makeText(context,"Najpierw zeskanuj postać",Toast.LENGTH_SHORT).show();return }
         val (scroll,body)=page()
+        if(side=="external") externalProblem?.let {label(body,it)}
+        if(side=="external" && !ProfileCrops.hasCrops(side)) {
+            label(body,"Brak zapisanych wycinków tego profilu. Wróć do listy i wybierz „Doczytaj brakujące profile”, aby zebrać je ponownie.")
+        }
+        val cropViews=mutableListOf<Pair<android.view.View,()->List<android.view.View>>>()
+        fun crop(key:String,caption:String,image:android.graphics.Bitmap?=ProfileCrops.get(side,key)):android.view.View? {
+            if(image==null)return null
+            val box=LinearLayout(dialogContext).apply {orientation=LinearLayout.VERTICAL;setPadding(0,Style.dp(context,10),0,0);tag="crop"}
+            box.addView(TextView(dialogContext).apply {text=caption;setTextColor(Style.MUTED);textSize=12f})
+            box.addView(android.widget.ImageView(dialogContext).apply {
+                setImageBitmap(image);adjustViewBounds=true;scaleType=android.widget.ImageView.ScaleType.FIT_START
+                maxHeight=Style.dp(context,if(key=="bonuses")240 else if(image.width<image.height*2)110 else 150);contentDescription=caption
+            },LinearLayout.LayoutParams(-2,-2))
+            body.addView(box);return box
+        }
+        fun related(view:android.view.View?,controls:()->List<android.view.View>) {if(view!=null)cropViews+=view to controls}
+        val nameCrop=crop("name","Z gry: nick")
         val name=field(body,"Nazwa",BattleText.playerName(o.optString("name")))
+        related(nameCrop) {listOf(name)}
+        val headerCrop=crop("header","Z gry: łączne obrażenia i zdrowie")
         val damage=field(body,"Łączne obrażenia",if(side=="external")runCatching {java.math.BigDecimal(o.optString("damage")).stripTrailingZeros().toPlainString()}.getOrDefault(o.optString("damage"))else o.optString("damage"))
         val health=field(body,"Łączne zdrowie",if(side=="external")runCatching {java.math.BigDecimal(o.optString("health")).stripTrailingZeros().toPlainString()}.getOrDefault(o.optString("health"))else o.optString("health"))
         if(o.optString("headerRaw").isNotBlank()) label(body,"Odczyt statystyk: ${o.optString("headerRaw")}")
+        related(headerCrop) {listOf(damage,health)}
         val fairy=o.optJSONObject("fairy")?:JSONObject()
+        val fairyCrop=crop("fairy","Z gry: wróżka i jej poziom")
         label(body,if(fairy.has("present") && !fairy.optBoolean("present"))"Wróżka: brak" else "Wróżka: ${fairy.optString("type","nieodczytana")} · poziom ${if(fairy.has("level"))fairy.optInt("level").toString() else "nieodczytany"}")
         val fairyTypes=listOf("TIRA","MIRA","LORA")
         val fairyType=Spinner(dialogContext).apply {
-            adapter=ArrayAdapter(dialogContext,android.R.layout.simple_spinner_dropdown_item,listOf("Wybierz wróżkę…","Tira","Mira","Lora"))
+            adapter=ArrayAdapter(dialogContext,android.R.layout.simple_spinner_dropdown_item,listOf("Wybierz wróżkę…","🟡 Tira · obrażenia","🟣 Mira · redukcja krytyków","🔴 Lora · piąty atak"))
             setSelection(fairyTypes.indexOf(fairy.optString("type")).let {if(it<0)0 else it+1});body.addView(this)
         }
         val fairyLevelInput=field(body,"Poziom wróżki (1–20)",fairy.optString("level"))
@@ -177,20 +199,28 @@ class BattleOverlayDialogs(private val context:Context,private val onMinimized:(
         fairyType.isEnabled=!noFairy.isChecked
         fairyLevelInput.isEnabled=!noFairy.isChecked
         noFairy.setOnCheckedChangeListener {_,checked->fairyLevelInput.isEnabled=!checked}
+        related(fairyCrop) {listOf(fairyType,fairyLevelInput,noFairy)}
         if(fairy.optString("detailRaw").isNotBlank())label(body,"Efekt wróżki: ${fairy.optString("detailRaw")}")
         val title=o.optString("weapon")
+        val weaponCrop=crop("weaponDetail","Z gry: okno broni (typ przy obrażeniach)")?:crop("weapon","Z gry: broń")
         if(title.isNotBlank()) label(body,"Odczyt broni: $title")
         label(body,"Typ broni")
         val types=RadioGroup(dialogContext)
         val melee=RadioButton(dialogContext).apply { id=android.view.View.generateViewId();text="Wręcz";setTextColor(Style.FOREGROUND) }
         val ranged=RadioButton(dialogContext).apply { id=android.view.View.generateViewId();text="Dystans";setTextColor(Style.FOREGROUND) }
-        types.addView(melee);types.addView(ranged);body.addView(types)
+        val unarmed=RadioButton(dialogContext).apply { id=android.view.View.generateViewId();text=BattleText.NO_WEAPON;setTextColor(Style.FOREGROUND) }
+        types.addView(melee);types.addView(ranged);types.addView(unarmed);body.addView(types)
         val detected=if(o.has("ranged")) o.optBoolean("ranged") else BattleText.weapon(title)
-        if(detected!=null) types.check(if(detected) ranged.id else melee.id)
+        if(detected!=null) types.check(if(title==BattleText.NO_WEAPON) unarmed.id else if(detected) ranged.id else melee.id)
         else label(body,"Nie odczytano typu broni — wybierz go ręcznie.")
+        related(weaponCrop) {listOf(types)}
+        val bonusCrops=ProfileCrops.bonusPages(side).mapIndexed { i,image -> crop("bonuses","Z gry: bonusy · fragment ${i+1}",image) }
+        val bonusText=o.optString("raw").lineSequence().map(String::trim).filter(String::isNotEmpty).distinct().take(60).joinToString("\n")
+        if(side=="external" && bonusText.isNotBlank()) label(body,"Tekst odczytany z listy bonusów:\n$bonusText")
         val old=o.optJSONObject("bonuses")
         val completed=BattleText.completeBonuses(o.optString("raw"),Bonus.entries.filter { old?.has(it.name)==true && !(o.optInt("schema",1)<2 && it==Bonus.SKILL_COOLDOWN && old.optDouble(it.name,0.0)==0.0) }.associateWith { old!!.optDouble(it.name,0.0) })
         val fields=Bonus.entries.associateWith { field(body,if(it==Bonus.RANGE) it.label else "${it.label} (%)",completed.getValue(it).toString()) }
+        bonusCrops.forEach { related(it) {fields.values.toList()} }
         label(body,"Bonusy niewystępujące na odczytanej liście mają wartość 0.")
         val caps=BattleText.caps(o.optString("raw"))
         if(caps.isNotEmpty()) label(body,"Limity z opisu gry: "+caps.entries.joinToString { "${it.key.label}: ${it.value}%" })
@@ -198,6 +228,7 @@ class BattleOverlayDialogs(private val context:Context,private val onMinimized:(
         val skillSource=o.optJSONArray("skills") ?: o.optJSONArray("skillScans")
         val skillInputs=(0..2).map { index ->
             val prior=skillSource?.optJSONObject(index)
+            val skillCrop=crop("skill${index+1}","Z gry: umiejętność ${index+1}")
             label(body,"Umiejętność ${index+1}")
             val pick=Spinner(dialogContext)
             pick.adapter=ArrayAdapter(dialogContext,android.R.layout.simple_spinner_dropdown_item,listOf("Wybierz umiejętność…","Brak umiejętności")+BattleSkill.entries.map { it.label })
@@ -205,13 +236,18 @@ class BattleOverlayDialogs(private val context:Context,private val onMinimized:(
             pick.setSelection(if(type!=null) type.ordinal+2 else if(prior?.optBoolean("empty")==true || (o.optBoolean("skillsReviewed") && prior==null)) 1 else 0)
             body.addView(pick)
             val level=field(body,"Poziom ${type?.label ?: "umiejętności ${index+1}"} (1–100)",prior?.optInt("level",0)?.takeIf { it>0 }?.toString().orEmpty())
+            related(skillCrop) {listOf(pick,level)}
             pick to level
         }
+        val petCrop=crop("pets","Z gry: zwierzaki")
         val pets=field(body,"Liczba założonych zwierzaków (0–3)",if(side=="external"&&!o.has("pets"))""else o.optInt("pets",3).toString())
+        related(petCrop) {listOf(pets)}
+        val mountCrop=crop("mount","Z gry: wierzchowiec")
         val mount=CheckBox(dialogContext).apply { text="Założony wierzchowiec";isChecked=o.optBoolean("mounted",true);setTextColor(Style.FOREGROUND) };body.addView(mount)
         val mountChoice=if(side=="external"&&!o.has("mounted"))Spinner(dialogContext).apply {
             adapter=ArrayAdapter(dialogContext,android.R.layout.simple_spinner_dropdown_item,listOf("Potwierdź wierzchowca…","Brak wierzchowca","Wierzchowiec wyposażony"));body.addView(this);mount.visibility=android.view.View.GONE
         }else null
+        related(mountCrop) {listOfNotNull(mount,mountChoice)}
         val mastery=field(body,"Dodatkowy bonus badań do aktywnych umiejętności (%)",o.optDouble("skillMastery",0.0).toString())
         label(body,"Bonus badań wpisz, jeśli nie jest już w liście bonusów. Brak odczytu umiejętności wymaga wyboru; nie zastępujemy go zerem.")
         val error=TextView(dialogContext).apply { setTextColor(0xFFFF9B9B.toInt()) };body.addView(error)
@@ -253,6 +289,7 @@ class BattleOverlayDialogs(private val context:Context,private val onMinimized:(
             }
             issues().keys.forEach(::retain)
             if(!noFairy.isChecked && (fairyType.selectedItemPosition==0 || (fairyLevelInput.text.toString().toIntOrNull()?:0) !in 1..20))retain(noFairy)
+            cropViews.forEach {(view,controls)->if(controls().any {it in keep})keep+=view}
             for(i in 0 until body.childCount) if(body.getChildAt(i) !in keep) body.getChildAt(i).visibility=android.view.View.GONE
         }
         val alert=AlertDialog.Builder(dialogContext).setTitle(if(compact) "Uzupełnij brakujący odczyt" else if(side=="self") "Moja postać" else "Przeciwnik")
@@ -273,6 +310,7 @@ class BattleOverlayDialogs(private val context:Context,private val onMinimized:(
             }
             invalid.forEach {(v,message)->
                 v.visibility=android.view.View.VISIBLE
+                cropViews.forEach {(view,controls)->if(v in controls())view.visibility=android.view.View.VISIBLE}
                 v.background=Style.rounded(context,Style.INPUT_BACKGROUND,10,red)
                 if(v is EditText)v.error=message
                 if(v is Spinner)(v.selectedView as? TextView)?.setTextColor(red)
@@ -333,7 +371,7 @@ class BattleOverlayDialogs(private val context:Context,private val onMinimized:(
                 savedFairy.put("present",true).put("level",level)
             }
             val result=JSONObject().put("schema",2).put("name",name.text.toString().trim().ifEmpty { if(side=="self") "Moja postać" else "Przeciwnik" })
-                .put("fairy",savedFairy).put("skills",equipped).put("skillsReviewed",true).put("pets",petCount).put("mounted",mountChoice?.let {it.selectedItemPosition==2}?:mount.isChecked).put("skillMastery",masteryValue).put("damage",d).put("health",h).put("ranged",types.checkedRadioButtonId==ranged.id).put("weapon",title)
+                .put("fairy",savedFairy).put("skills",equipped).put("skillsReviewed",true).put("pets",petCount).put("mounted",mountChoice?.let {it.selectedItemPosition==2}?:mount.isChecked).put("skillMastery",masteryValue).put("damage",d).put("health",h).put("ranged",types.checkedRadioButtonId==ranged.id).put("weapon",if(types.checkedRadioButtonId==unarmed.id)BattleText.NO_WEAPON else title.takeUnless {it==BattleText.NO_WEAPON}.orEmpty())
                 .put("bonuses",bonuses).put("caps",limits).put("raw",o.optString("raw")).put("skillAscension",o.optInt("skillAscension",0).coerceIn(0,3))
                 .put("headerRaw",o.optString("headerRaw")).put("scannedAt",o.optLong("scannedAt",System.currentTimeMillis()))
             val memory=SkillVisualMemory(context)

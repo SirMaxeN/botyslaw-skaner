@@ -1,6 +1,41 @@
 # Change log
 
 
+## 1.7.5 (72) — Google Play (2026-11-27)
+
+- Profiles remain scannable with empty equipment slots. A confirmed empty weapon slot skips the weapon detail screen and keeps the displayed damage and health.
+- Resume clan scans with private, saved profile crops and bonus snippets available for manual review.
+- Retry uncertain nicknames with several contrasts, then ask for confirmation if the identity is still unclear.
+- Report validation identifies the rejected player and field and opens the correct editor. Unambiguous legacy profiles retain the roster spelling.
+
+## 1.7.4 (71) — Google Play (2026-11-26)
+
+- Counter confirmation shows the game notation, such as 24.4k or 1.25m, while saving the full numeric value.
+
+## 1.7.3 (70) — Google Play (2026-11-26)
+
+- Retry waits up to ten seconds for the Forge Master home screen and resumes as soon as it is recognized. Confirmed setup fields are retained.
+- Manual profile review shows multiple bonus-list crops and identifies fairies by color and effect. Clan reports require complete profiles before upload.
+
+## 1.7.2 (69) — Google Play (2026-11-22, game crops in the manual profile editor)
+
+- **Manual fill-in shows what the game showed.** When a profile field is not read and the player fills it in by hand, the editor now shows a small crop of the scanned game screen above each field: nick, damage and health (header), fairy, weapon (the weapon detail tooltip when it was read, else the weapon slot), bonuses, each skill, pets and mount. The player no longer has to minimise the overlay and switch to the game to look it up. In compact mode a crop is shown with the fields it belongs to; fields marked invalid show their crop too. Used in battle setup, 1v1, the war list and clan scans (the "external" side).
+- Crops are kept in memory only (scaled to at most 480 px wide), replaced on the next profile read, and never saved, logged or sent.
+
+## 1.7.1 (68) — Google Play (2026-11-22, war list stuck on "Brak nowej klatki", manual profile kept)
+
+- **War list stuck on one profile (SirMaxeN log 2026-11-21, H8fakeBongers):** while the fairy detail was read the game stopped rendering (a static screen; with single-app sharing the captured app renders only when it changes), so every read waited 3 s and failed with "Brak nowej klatki". Every resume failed the same way, and closing the profile after a manual fill-in failed too. War flow and profile reads now ask for a *settled* frame: a new image when the screen changes, otherwise, after the 3 s timeout, the latest image (the screen did not change, so it is what is shown). The resource scan keeps strict fresh frames.
+- **A complete profile is no longer overwritten by a failed retry.** The manual H8fakeBongers profile saved at 23:04 was replaced by the next failed read at 23:05, so the app asked for it again and again. A complete profile of the same player with unchanged power (from this run, within the reuse window) is now kept and the failed read is only logged (`kept-complete`).
+
+## 1.7.0 (67) — Google Play (2026-11-20, any game theme in battle setup and clan lists, battle setup diagnostics)
+
+- **Game themes change window colours.** PiasekHIT's profile screenshot (2026-11-20) shows a white player card on a green screen where every earlier capture had the dark slate card. Field detection looked only for the dark card, so step 2 (profile fields) proposed nothing. Windows are now found by their icons and shape, not by a fixed colour:
+  - **Profile card** (battle setup, 1v1, war list and clan ranking member profiles): when the dark card and the home-screen "i" are not found, the equipment rows (5 slots above the weapon row) locate the weapon slot, and the card is the flat area of any colour around it. It must enclose the slot, be centred, taller than wide and keep a margin on every side. On PiasekHIT's screenshot: profile recognized, weapon, skills, pets, mount, fairy, header and bonuses fields in place.
+  - **Weapon tooltip:** a flat, compact, centred box of any colour.
+  - **Clan member list:** rows are still anchored on the closed avatar frames; the card colour is now read from each row (most common colour right of the avatar) instead of the fixed gray/blue, so recoloured cards are still found (test with the real roster captures recoloured; the old code lost rows there).
+  - All private fixtures still pass (own, opponent and skin profiles, home, weapon tooltip, roster captures), plus synthetic cards and tooltips in white, cream, dark blue, light blue and dark red.
+
+- **Battle field setup log (`files/logs/battle-setup.jsonl`, no screenshots):** start (side, steps, resume), every field proposal (key, found or not, reason, box, frame size, detected layout: profile card or weapon panel and found regions), what the player confirmed and whether the frame was changed, the profile-field proposals and changes, done or the failure message. Sent to the bot right after the setup finishes or fails. Reason: PiasekHIT (Xiaomi MI 9, 1080×2340, 1.6.9) got no automatic fields on 2026-11-20 and nothing on the server showed why.
 
 ## 1.6.9 (66) — Google Play (2026-11-20, logs on the server, damage misread fix, clean scan)
 

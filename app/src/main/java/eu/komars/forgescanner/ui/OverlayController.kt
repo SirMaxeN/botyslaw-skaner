@@ -37,6 +37,7 @@ import eu.komars.forgescanner.model.ScanDiagnostics
 import eu.komars.forgescanner.vision.OcrAnalysis
 import eu.komars.forgescanner.vision.OcrAnalyzer
 import eu.komars.forgescanner.vision.OcrCandidate
+import eu.komars.forgescanner.vision.OcrChoices
 import eu.komars.forgescanner.vision.InventoryRecording
 import eu.komars.forgescanner.vision.PairedCounterReader
 import eu.komars.forgescanner.vision.InventoryGridCalibrator
@@ -277,7 +278,7 @@ class OverlayController(
     }
 
     private fun chooseCandidate(result: OcrAnalysis, target: ScanTarget, region: Rect, width: Int, height: Int, setup: Boolean) {
-        val candidates = eu.komars.forgescanner.vision.OcrChoices.unique(result.candidates, target.field.isCost)
+        val candidates = OcrChoices.unique(result.candidates, target.field.isCost)
         show()
         if (candidates.isEmpty()) { fail("Brak czytelnej liczby. Wybierz Ustaw."); return }
         if (!setup && candidates.size == 1 && !result.requiresConfirmation) { acceptNumber(target, candidates.single()); return }
@@ -287,7 +288,7 @@ class OverlayController(
             else -> "${target.title}: który odczyt?"
         }
         showDialog(AlertDialog.Builder(context).setTitle(title)
-            .setItems(candidates.map { "${it.sourceText}  =  ${number.format(it.value)}${if (it.approximate) " ≈" else ""}" }.toTypedArray()) { _, index ->
+            .setItems(candidates.map { OcrChoices.label(it, number::format) }.toTypedArray()) { _, index ->
                 val selected = candidates[index]
                 if (!selected.approximate) teachCounter(target, selected.value)
                 if (setup) {
@@ -344,7 +345,7 @@ class OverlayController(
                     else {
                         show()
                         showDialog(AlertDialog.Builder(context).setTitle("${counter.title}: wybierz wartość")
-                            .setItems(choices.map { "${it.sourceText} = ${number.format(it.value)}" }.toTypedArray()) { _, index ->
+                            .setItems(choices.map { OcrChoices.label(it, number::format) }.toTypedArray()) { _, index ->
                                 val chosen = choices[index]
                                 if (eu.komars.forgescanner.model.GameNumberParser.parse(chosen.sourceText)?.abbreviated != true)
                                     teachCounter(counter, chosen.value)

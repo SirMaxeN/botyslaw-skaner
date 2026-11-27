@@ -67,7 +67,10 @@ object BattleText {
     }
     fun playerName(text:String):String = text.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
         .trim().trimEnd { it.isWhitespace() || it in "♂♀⚧\uFE0F" }
+    const val NO_WEAPON = "Brak broni"
+
     fun weapon(text: String): Boolean? {
+        if(text.trim()==NO_WEAPON)return false
         val rows=text.lines()
         val base=rows.indexOfFirst { val n=normalize(it); (n.contains("obrazenia") || n.contains("damage")) && !n.contains('%') }
         val relevant=if(base>=0) rows.drop(base).takeWhile { !it.contains('%') }.joinToString(" ") else text

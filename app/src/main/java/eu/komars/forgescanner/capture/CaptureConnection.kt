@@ -57,6 +57,16 @@ object CaptureConnection {
         else current.requestFrame(callback, freshOnly = true)
     }
 
+    /**
+     * A new image when the screen changes, otherwise (no new frame within the timeout) the latest one: a static
+     * screen renders no frames. For flows that read whatever is shown, never for multi-frame votes.
+     */
+    fun requestSettledFrame(callback: FrameCallback) = onMain {
+        val current = service
+        if (current == null || state != CaptureState.READY) callback(null, "Odczyt ekranu został zatrzymany.")
+        else current.requestFrame(callback, freshOnly = true, settled = true)
+    }
+
     /** Cancel only this caller's pending screenshot; another reader's request is untouched. */
     fun cancelFrameRequest(callback: FrameCallback) = onMain { service?.cancelFrameRequest(callback) }
 
