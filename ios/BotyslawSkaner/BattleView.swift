@@ -54,7 +54,7 @@ struct BattleView: View {
 
     private func simulate() {
         guard let mine = mine.input, let rival = rival.input else {
-            result = "Sprawdź typ broni obu postaci i wybierz różne umiejętności."
+            result = "Ustaw broń lub wybierz brak broni dla obu postaci. Wybierz różne umiejętności."
             return
         }
         let outcome = RecordingBattleSimulator.shared.simulate(player: mine, opponent: rival)
@@ -75,10 +75,14 @@ private struct SkillInput: Identifiable {
     var level = ""
 }
 
+private enum BattleWeapon: Hashable {
+    case melee, ranged, unarmed
+}
+
 private struct BattleDraft {
     var damage = ""
     var health = ""
-    var weapon = ""
+    var weapon: BattleWeapon?
     var pets = 0
     var mounted = false
     var bonuses: [String: String] = [:]
@@ -98,8 +102,8 @@ private struct BattleDraft {
 
     var input: RecordingBattleInput? {
         let equipped = skills.filter { !$0.key.isEmpty }
-        guard !weapon.isEmpty, Set(equipped.map(\.key)).count == equipped.count else { return nil }
-        return RecordingBattleInput(damage: damage, health: health, ranged: weapon == "ranged", bonuses: bonuses, caps: caps,
+        guard let weapon, Set(equipped.map(\.key)).count == equipped.count else { return nil }
+        return RecordingBattleInput(damage: damage, health: health, ranged: weapon == .ranged, bonuses: bonuses, caps: caps,
                                     skills: Dictionary(uniqueKeysWithValues: equipped.map { ($0.key, $0.level) }),
                                     pets: Int32(pets), mounted: mounted, skillMastery: skillMastery, skillAscension: Int32(skillAscension),
                                     fairy: fairy, fairyLevel: fairyLevel)
@@ -115,9 +119,10 @@ private struct BattleProfileEditor: View {
         TextField("Łączne obrażenia, np. 37.1m", text: $draft.damage).autocorrectionDisabled()
         TextField("Łączne zdrowie, np. 111m", text: $draft.health).autocorrectionDisabled()
         Picker("Broń", selection: $draft.weapon) {
-            Text("Wybierz").tag("")
-            Text("Wręcz").tag("melee")
-            Text("Dystansowa").tag("ranged")
+            Text("Wybierz").tag(nil as BattleWeapon?)
+            Text("Wręcz").tag(BattleWeapon?.some(.melee))
+            Text("Dystansowa").tag(BattleWeapon?.some(.ranged))
+            Text("Brak broni").tag(BattleWeapon?.some(.unarmed))
         }
         Stepper("Liczba wyposażonych zwierzaków: \(draft.pets)", value: $draft.pets, in: 0...3)
         Toggle("Wyposażony wierzchowiec", isOn: $draft.mounted)
