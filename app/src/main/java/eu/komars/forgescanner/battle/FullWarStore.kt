@@ -89,6 +89,12 @@ internal class FullWarStore(context:Context,namespace:String="full_war") {
   if(draft!=null||misread)record.put("draft",draft?:profile)
   if(error!=null||misread)record.put("error",error?:"Obrażenia lub zdrowie odczytane jako moc — sprawdź profil.")
   if(misread)log("misread-totals",JSONObject().put("name",member.name).put("power",member.power).put("damage",profile!!.optDouble("damage")).put("health",profile.optDouble("health")))
+  // A complete profile (scanned or filled in by hand) is never replaced by a failed read of the same, unchanged player
+  // (2026-11-21: a manual H8fakeBongers profile was overwritten by the retry after a capture stall, so it was asked again).
+  val existing=runCatching {JSONObject(prefs.getString(key(enemy,clan,member.name),null)!!)}.getOrNull()
+  if(!record.optBoolean("complete")&&existing!=null&&existing.optBoolean("complete")&&existing.optLong("savedAt")>=freshSince&&System.currentTimeMillis()-existing.optLong("savedAt") in 0..REUSE_MILLIS&&samePower(existing.optDouble("power"),member.power)&&plausible(existing)) {
+   log("kept-complete",JSONObject().put("name",member.name).put("error",record.optString("error")));return
+  }
   check(prefs.edit().putString(key(enemy,clan,member.name),record.toString()).commit()) {"Nie zapisano postępu skanu."}
   mirror(record)
   if(profile!=null)runCatching {queueShare(record)}

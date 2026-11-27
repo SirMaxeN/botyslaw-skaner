@@ -17,6 +17,15 @@ object NameMatch {
   if(a==b||(a.length>=4&&a==rotated(expected)))return true
   return minOf(a.length,b.length)>=5&&(distance(a,b)<=1||distance(a,rotated(expected))<=1)
  }
+ /** A proven roster tap may corroborate the single g/9 glyph ambiguity seen in profile OCR. */
+ fun gNineConfusion(ocr:String,expected:String):Boolean {
+  val actual=canonical(ocr);val target=canonical(expected)
+  if(target.length<4 || actual.length!=target.length)return false
+  val differences=actual.indices.filter {actual[it]!=target[it]}
+  val index=differences.singleOrNull()?:return false
+  return actual[index]=='9'&&target[index]=='g' || actual[index]=='g'&&target[index]=='9'
+ }
+
  private fun distance(a:String,b:String):Int {
   if(kotlin.math.abs(a.length-b.length)>1)return 2
   var previous=IntArray(b.length+1){it}

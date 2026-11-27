@@ -55,6 +55,20 @@ class CalibrationFlowTest {
         assertFalse(flow.isComplete)
     }
 
+    @Test fun returningHomeReplaysNavigationAndKeepsApprovedFields() {
+        val flow = CalibrationFlow()
+        flow.beginAll()
+        flow.approve(listOf(AutoScanStep.HAMMERS, AutoScanStep.COINS, AutoScanStep.GEMS,
+            AutoScanStep.OPEN_MOUNTS, AutoScanStep.MOUNT_KEYS))
+        flow.advance()
+        flow.advance()
+        flow.rewindFromHome()
+        assertEquals(AutoScanStep.OPEN_MOUNTS, flow.current)
+        assertTrue(flow.isApproved(AutoScanStep.OPEN_MOUNTS))
+        assertTrue(flow.isApproved(AutoScanStep.MOUNT_KEYS))
+        assertEquals(AutoScanStep.MOUNT_COST, flow.advance())
+    }
+
     @Test fun cancellationClearsOnlyInFlightNavigationAndAllowsAnotherRepair() {
         val flow = CalibrationFlow()
         flow.beginAll(); flow.advance(); flow.cancel()

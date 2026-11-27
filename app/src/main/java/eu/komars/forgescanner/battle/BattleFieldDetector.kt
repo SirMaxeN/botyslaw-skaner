@@ -22,7 +22,7 @@ class BattleFieldDetector(private val recognizer:TextRecognizer) {
                 detected.panel?.let(geometry::profileCandidate)?:detected else detected
             val scaled=BattleSetupGeometry.Layout(found.regions.mapValues { (_,q) ->
                 eu.komars.forgescanner.model.PixelRegion((q.left/scale).roundToInt(),(q.top/scale).roundToInt(),(q.right/scale).roundToInt(),(q.bottom/scale).roundToInt())
-            },found.profile,found.panel?.let { q -> eu.komars.forgescanner.model.PixelRegion((q.left/scale).roundToInt(),(q.top/scale).roundToInt(),(q.right/scale).roundToInt(),(q.bottom/scale).roundToInt()) },found.needsHeaderProof)
+            },found.profile,found.panel?.let { q -> eu.komars.forgescanner.model.PixelRegion((q.left/scale).roundToInt(),(q.top/scale).roundToInt(),(q.right/scale).roundToInt(),(q.bottom/scale).roundToInt()) },found.needsHeaderProof,found.weaponAbsent)
             if(scaled.needsHeaderProof&&profileClose(bitmap,scaled)==null)
                 BattleSetupGeometry.Layout(emptyMap(),false,scaled.panel) else scaled
         } finally { if(reduced!==bitmap) reduced.recycle() }

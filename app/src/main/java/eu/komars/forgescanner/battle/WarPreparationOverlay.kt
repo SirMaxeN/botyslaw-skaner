@@ -277,7 +277,7 @@ class WarPreparationOverlay(private val context:Context) {
    addView(ScannerAppearance.overlayAction(context,"Skanuj / Rozpocznij") {start(roster,configureAll,test,full,brawl=brawl)})
    if(full)addView(ScannerAppearance.overlayAction(context,"Nowy skan — aktualizuj tylko zmiany") {fullStore.freshSince=0L;fullStore.resetRun();start(roster,configureAll,test,full,brawl=brawl)})
    if(full)addView(ScannerAppearance.overlayAction(context,"Czysty skan — bez zapisanych profili") {cleanScan {start(roster,configureAll,test,full,brawl=brawl)}})
-   if(full)addView(ScannerAppearance.button(context,"Usuń zapisane profile i skanuj od zera",quiet=true) {confirmClear {fullStore.clear();start(roster,configureAll,test,full,brawl=brawl)}})
+   if(full)addView(ScannerAppearance.button(context,"Usuń zapisane profile i skanuj od zera",quiet=true) {confirmClear {fullStore.clear();ProfileCrops.clearExternalArchive(context);start(roster,configureAll,test,full,brawl=brawl)}})
    addView(ScannerAppearance.overlayAction(context,"Zakończ") {stop()})
   }
   wm.addView(panel,WindowManager.LayoutParams(dp(250),-2,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT).apply {gravity=Gravity.TOP or Gravity.START;x=dp(8);y=dp(30)})
@@ -346,7 +346,7 @@ class WarPreparationOverlay(private val context:Context) {
  private fun readyToBegin() {if(fullMode&&fullStore.state()!=null){resumeFullWork();return};if(rankingMode){beginRanking();return};if(techMode){step(0,"Badania klanu");say("Przygotowuję odczyt badań klanu — nie dotykaj ekranu.");later(500){begin()};return}; step(0,"Przygotowanie badań");say("Dane postaci zapisane. Przygotowuję odczyt badań — nie dotykaj ekranu.");later(500) {begin()} }
  private fun frame(fresh:Boolean=true,next:(Bitmap)->Unit) {
   val g=generation
-  val request: (eu.komars.forgescanner.capture.FrameCallback)->Unit=if(fresh) CaptureConnection::requestFreshFrame else CaptureConnection::requestFrame
+  val request: (eu.komars.forgescanner.capture.FrameCallback)->Unit=if(fresh) CaptureConnection::requestSettledFrame else CaptureConnection::requestFrame
   request received@{image,error ->
    if(!active||g!=generation){image?.recycle();return@received}
    if(image==null){fail(error?:"Brak obrazu gry");return@received}
@@ -1685,27 +1685,44 @@ class WarPreparationOverlay(private val context:Context) {
     }
     val avatar=matches.single().avatar;val box=Rect(r.left+avatar.left,r.top+avatar.top,r.left+avatar.right,r.top+avatar.bottom)
     verifiedTap("memberAvatar",box) {
-     scanOpenedMember(enemy,clan,member) {visit(position+1)}
+     scanOpenedMember(enemy,clan,member,verifiedAvatar=true) {visit(position+1)}
     }
    }}
   };visit(0)
  }
- private fun scanOpenedMember(enemy:Boolean,clan:String,member:WarMember,identityConfirmedByUser:Boolean=false,next:()->Unit) {
+ private fun scanOpenedMember(enemy:Boolean,clan:String,member:WarMember,identityConfirmedByUser:Boolean=false,verifiedAvatar:Boolean=false,next:()->Unit) {
   val g=generation
   val savedDraft=fullStore.entry(enemy,clan,member)?.optJSONObject("draft")
-  shield.hide();app.battleOverlay.scanBatch(panel!!,status,{chrome?.dragging==true},resume=savedDraft,expectedName=member.name,identityConfirmedByUser=identityConfirmedByUser,navigation={close ->if(active&&g==generation)fullProfileAnchor=MemberProfileAnchor(member.name,width,height,eu.komars.forgescanner.model.PixelRegion(close.left,close.top,close.right,close.bottom))},checkpoint={draft ->
-   if(active&&g==generation){fullStore.save(enemy,clan,member,null,draft,"Odczyt w toku");saveFull("profile");fullStore.log("profile-fields",JSONObject().put("name",member.name).put("sections",draft.optJSONObject("_sections")).put("skills",draft.optJSONArray("skillScans")?.length()?:0).put("fairy",draft.optJSONObject("fairy")))}
+  val previewKey=profilePreviewKey(enemy,clan,member)
+  val rosterNames=(if(enemy)enemies else ours).values.map {it.name}
+  var headerPreviewSaved=false
+  var bonusPreviewsSaved=false
+  ProfileCrops.clear("external")
+  shield.hide();app.battleOverlay.scanBatch(panel!!,status,{chrome?.dragging==true},resume=savedDraft,expectedName=member.name,identityConfirmedByUser=identityConfirmedByUser,verifiedAvatar=verifiedAvatar,rosterNames=rosterNames,navigation={close ->if(active&&g==generation)fullProfileAnchor=MemberProfileAnchor(member.name,width,height,eu.komars.forgescanner.model.PixelRegion(close.left,close.top,close.right,close.bottom))},checkpoint={draft ->
+   if(active&&g==generation){
+    val bonusesReady=draft.optJSONObject("_sections")?.optBoolean("bonuses")==true
+    if(!headerPreviewSaved || (bonusesReady && !bonusPreviewsSaved)) {
+     ProfileCrops.rememberExternal(context,previewKey)
+     headerPreviewSaved=true
+     bonusPreviewsSaved=bonusesReady
+    }
+    fullStore.save(enemy,clan,member,null,draft,"Odczyt w toku");saveFull("profile");fullStore.log("profile-fields",JSONObject().put("name",member.name).put("sections",draft.optJSONObject("_sections")).put("skills",draft.optJSONArray("skillScans")?.length()?:0).put("fairy",draft.optJSONObject("fairy")))}
   }) {result ->
    if(!active||g!=generation)return@scanBatch
    val draft=result.getOrNull()?:(result.exceptionOrNull() as? BatchScanException)?.draft?:savedDraft
    val accepted=if(draft!=null&&result.isSuccess)runCatching {FullProfileCodec.accept(member.name,draft)}else Result.failure(result.exceptionOrNull()?:IllegalStateException("Brak profilu."))
    runCatching {fullStore.save(enemy,clan,member,accepted.getOrNull(),draft,accepted.exceptionOrNull()?.message)}.onFailure {fail(it.message?:"Nie zapisano profilu.");return@scanBatch}
+   if(result.isSuccess || result.exceptionOrNull() is BatchScanException) ProfileCrops.rememberExternal(context,previewKey)
    if(accepted.isSuccess&&fullStore.pendingShare().length()>=10)flushShared()
    val skills=draft?.optJSONArray("skillScans")
    val quickSkills=if(skills==null)0 else (0 until skills.length()).count {skills.optJSONObject(it)?.optBoolean("fromProfile")==true}
    fullStore.log("member-saved",JSONObject().put("name",member.name).put("complete",accepted.isSuccess)
     .put("skills_from_profile",quickSkills).put("reason",accepted.exceptionOrNull()?.message?:""))
    val reason=result.exceptionOrNull()?.message.orEmpty()
+   if(result.exceptionOrNull() is BattleOverlay.UnverifiedBatchIdentity) {
+    fail("$reason Otwórz właściwą postać i wybierz skan otwartego profilu.")
+    return@scanBatch
+   }
    if(CaptureConnection.state!=CaptureState.READY||!GestureConnection.isConnected||reason.contains("dotknię")||reason.contains("Gest został przerwany")){fail("Skan wstrzymany. Zapisane profile zachowane. $reason");return@scanBatch}
    fun closeAndNext() {GestureConnection.requestArm(width,height) {armed ->if(active&&g==generation){session=armed.getOrNull();if(session==null)fail(armed.exceptionOrNull()?.message?:"Ponownie włącz dostępność.")else {saveFull("closing-profile");closeFullProfile(knownProfile=result.isSuccess) {fullProcessed+=fullId(enemy,member);fullTarget=null;saveFull("roster");later(180,next)}}}}}
    // Ranking can ask while the exact profile is still open. War retries the missing profiles first.
@@ -1773,24 +1790,51 @@ class WarPreparationOverlay(private val context:Context) {
    app.mobile.profilesBlocking(JSONObject().put("save",slice));fullStore.clearShared(slice.length())
   }}.apply {isDaemon=true}.start()
  }
+ private fun profilePreviewKey(enemy:Boolean,clan:String,member:WarMember) =
+  "${WarResumePolicy.clanKey(clan)}|${fullId(enemy,member)}"
  private fun fullEntries():List<Triple<Boolean,WarMember,JSONObject?>> = ours.values.map {Triple(false,it,fullStore.entry(false,ownClan!!,it))}+enemies.values.map {Triple(true,it,fullStore.entry(true,enemyClan!!,it))}
- private fun addFullRecovery() {
-  val entries=fullEntries();val missing=entries.filter {it.third?.optBoolean("complete")!=true}
-  if(entries.isNotEmpty())recovery?.addView(ScannerAppearance.overlayAction(context,"Profile: ${entries.size-missing.size}/${entries.size} · sprawdź / popraw") {
-   fullEditor.chooseProfile(entries.sortedWith(compareBy({it.third?.optBoolean("complete")==true},{it.second.name!=fullTarget}))
-    .map {(enemy,member,entry)->
-     val complete=entry?.optBoolean("complete")==true
+ private fun editReportProfile(enemy:Boolean,member:WarMember,problem:String?=null) {
+  val clan=(if(enemy)enemyClan else ownClan) ?: return
+  val entry=fullStore.entry(enemy,clan,member)
+  ProfileCrops.openExternal(context,profilePreviewKey(enemy,clan,member))
+  val draft=entry?.optJSONObject("profile")?:entry?.optJSONObject("draft")?:JSONObject().put("name",member.name)
+  fullEditor.reviewExternal(draft,problem=problem) {profile ->
+   profile.put("name",member.name)
+   fullStore.save(enemy,clan,member,profile,profile,null)
+   fullResult=null;uploadRequestId=null
+   retryStep={if(rankingMode)computeRanking(ours.values)else computeFullWar()}
+   if(problem!=null)say("Zapisano profil ${member.name}. Przelicz zapisane profile, aby ponowić raport.")
+   clearRecoveryActions();addFullRecovery()
+  }
+ }
+ private fun addFullRecovery(rejection:String?=null) {
+  val entries=fullEntries()
+  // Match names from the roster instead of splitting at a colon, which can appear in a nick.
+  val matches=entries.filter {(_,member,_)->rejection?.startsWith("Profil gracza ${member.name}: ")==true}
+  val rejected=matches.filter {(_,member,_)->member.name.length==matches.maxOfOrNull {it.second.name.length}}
+  val missing=entries.filter {it.third?.optBoolean("complete")!=true}
+  val needsReview=missing.toSet()+rejected
+  rejected.forEach {(enemy,member,_)->
+   val side=if(rejected.size>1) " · ${if(enemy)"Rywal"else"Nasi"}" else ""
+   recovery?.addView(ScannerAppearance.overlayAction(context,"Popraw profil: ${member.name}$side") {
+    editReportProfile(enemy,member,rejection)
+   })
+  }
+  if(entries.isNotEmpty())recovery?.addView(ScannerAppearance.overlayAction(context,"Profile: ${entries.size-needsReview.size}/${entries.size} · sprawdź / popraw") {
+   fullEditor.chooseProfile(entries.sortedWith(compareBy({it !in rejected},{it !in needsReview},{it.second.name!=fullTarget}))
+    .map {record ->
+     val (enemy,member,entry)=record
+     val problem=rejection?.takeIf {record in rejected}
+     val complete=record !in needsReview
      val status=when {
+      problem!=null->problem.removePrefix("Profil gracza ${member.name}: ")
       complete->"Kompletny"
       skipped(enemy,member)->"Pominięty · brakuje danych"
       else->entry?.optString("error").orEmpty().take(70).ifBlank {"Brakuje danych"}
      }
      val label=ScannerAppearance.profileStatusLabel("${if(enemy)"Rywal"else"Nasi"} · ${member.name}\n$status",complete)
-     label to {
-    fullEditor.reviewExternal(entry?.optJSONObject("profile")?:entry?.optJSONObject("draft")?:JSONObject().put("name",member.name)) {profile ->
-     profile.put("name",member.name);fullStore.save(enemy,if(enemy)enemyClan!!else ownClan!!,member,profile,profile,null);fullResult=null;uploadRequestId=null;retryStep={computeFullWar()};clearRecoveryActions();addFullRecovery()
-    }
-   }})
+     label to {editReportProfile(enemy,member,problem)}
+    })
   })
   // Only offered when something is actually missing; a complete list has nothing to resume.
   if(missing.isNotEmpty())recovery?.addView(ScannerAppearance.overlayAction(context,"Doczytaj brakujące profile (${missing.size})") {
@@ -1802,7 +1846,7 @@ class WarPreparationOverlay(private val context:Context) {
    if(fullComputing){context.startActivity(android.content.Intent(context,BattleActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));stop()}
    else recoverAction {resumeFullWork()}
   })
-  recovery?.addView(ScannerAppearance.overlayAction(context,"Przelicz zapisane profile") {active=true;generation++;fullCancel=java.util.concurrent.atomic.AtomicBoolean(false);computeFullWar()})
+  recovery?.addView(ScannerAppearance.overlayAction(context,"Przelicz zapisane profile") {active=true;generation++;fullCancel=java.util.concurrent.atomic.AtomicBoolean(false);if(rankingMode)computeRanking(ours.values)else computeFullWar()})
  }
  /**
   * Keep reading until every profile is complete: missing members are revisited automatically
@@ -1822,10 +1866,19 @@ class WarPreparationOverlay(private val context:Context) {
   later(300) {resumeFullWork()}
   return true
  }
+ private fun requireCompleteProfiles(entries:List<Triple<Boolean,WarMember,JSONObject?>>):Boolean {
+  val missing=entries.filter {it.third?.optBoolean("complete")!=true||it.third?.optJSONObject("profile")==null}
+  if(missing.isEmpty())return true
+  fullComputing=false
+  fail("Wysyłka wstrzymana. Sprawdź profile: "+missing.joinToString(", ") {it.second.name})
+  addFullRecovery()
+  return false
+ }
  private fun computeFullWar() {
   if(brawlMode){upload();return}
   retryStep={computeFullWar()};repairKey=null;setRosterControls(0);clearRecoveryActions()
   if(retryMissingAutomatically(ownOnly=false))return
+  if(!requireCompleteProfiles(fullEntries()))return
   val own=ours.values;val rival=enemies.values
   val complete=fullEntries().count {it.third?.optBoolean("complete")==true}
   if(fullEntries().none { !it.first&&it.third?.optBoolean("complete")==true }||fullEntries().none {it.first&&it.third?.optBoolean("complete")==true}) {
@@ -1846,7 +1899,9 @@ class WarPreparationOverlay(private val context:Context) {
   retryStep={computeRanking(members)};repairKey=null;setRosterControls(0);clearRecoveryActions()
   if(retryMissingAutomatically(ownOnly=true))return
   data.edit().putString("rankingRoster",JSONObject().put("clan",clan).put("members",JSONArray().apply {members.forEach {put(JSONObject().put("name",it.name).put("power",it.power))}}).toString()).apply()
-  val profiles=members.map {fullStore.entry(false,clan,it)?.optJSONObject("profile")}
+  val entries=members.map {Triple(false,it,fullStore.entry(false,clan,it))}
+  if(!requireCompleteProfiles(entries))return
+  val profiles=entries.map {it.third?.optJSONObject("profile")}
   val complete=profiles.count {it!=null}
   if(complete<2){fail("Kompletne profile: $complete/${members.size}. Zeskanuj klan ponownie — zapisane profile zostaną użyte.");return}
   fullComputing=true;shield.hide();app.setScannerBusy("war",false);CaptureConnection.stop()
@@ -1857,16 +1912,30 @@ class WarPreparationOverlay(private val context:Context) {
    h.post {if(active&&g==generation)outcome.fold({uploadRanking(clan,members,profiles,it)},{if(it !is java.util.concurrent.CancellationException){fullComputing=false;fail(it.message?:"Nie udało się policzyć rankingu.")}})}
   }
  }
+ private fun profilesForReport(members:List<WarMember>,profiles:List<JSONObject?>):JSONArray {
+  fun compact(name:String)=BattleText.normalize(name).filterNot(Char::isWhitespace)
+  val nameCounts=members.groupingBy {compact(it.name)}.eachCount()
+  return JSONArray().apply {
+   members.zip(profiles).forEach {(member,profile)->
+    val expected=compact(member.name)
+    val name=profile?.optString("name").orEmpty()
+    val unambiguous=nameCounts[expected]==1&&compact(name)==expected
+    val payload=if(profile!=null&&name!=member.name&&unambiguous)
+     JSONObject(profile.toString()).put("name",member.name) else profile
+    put(payload?:JSONObject.NULL)
+   }
+  }
+ }
  private fun uploadRanking(clan:String,members:List<WarMember>,profiles:List<JSONObject?>,simulation:JSONObject) {
   fullComputing=false;retryStep={uploadRanking(clan,members,profiles,simulation)};repairKey=null;step(7,"Ranking klanu")
   val body=JSONObject().put("request_id",UUID.randomUUID().toString()).put("observed_at",Instant.now().toString()).put("clan",clan)
    .put("members",JSONArray().apply {members.forEach {put(JSONObject().put("name",it.name).put("power",it.power))}}).put("member_count",members.size)
-   .put("profiles",JSONArray().apply {profiles.forEach {put(it?:JSONObject.NULL)}}).put("simulation",simulation)
+   .put("profiles",profilesForReport(members,profiles)).put("simulation",simulation)
   say("Wysyłam ranking: ${simulation.optInt("complete")}/${members.size} kompletnych profili.")
   val g=generation
   app.mobile.sendClanRanking(body) {result ->
    fullStore.log("upload",JSONObject().put("kind","ranking").put("members",members.size).put("ok",result.isSuccess).put("error",result.exceptionOrNull()?.message?:JSONObject.NULL))
-   if(active&&g==generation)result.fold({status?.text="Ranking zapisany. Otwórz /report clan-ranking na Discordzie.";finishReport()},{fail(it.message?:"Nie udało się wysłać rankingu.")})}
+   if(active&&g==generation)result.fold({status?.text="Ranking zapisany. Otwórz /report clan-ranking na Discordzie.";finishReport()},{val message=it.message?:"Nie udało się wysłać rankingu.";fail(message);addFullRecovery(message)})}
  }
  private fun confirmListUpdate() {
   val g=generation
@@ -1915,6 +1984,7 @@ class WarPreparationOverlay(private val context:Context) {
    }
    return
   }
+  if(fullMode&&!requireCompleteProfiles(fullEntries()))return
   val asPreview=testMode||previewOnly
   val day=if(asPreview)"TEST" else WarPreparationModel.day()?:run {fail("Okno wojenne zakończone.");return}
   if(fullMode&&!brawlMode&&fullResult==null){computeFullWar();return}
@@ -1924,7 +1994,8 @@ class WarPreparationOverlay(private val context:Context) {
    .put("own_bonus",JSONObject().put("damage",ownDamage).put("health",ownHealth)).put("enemy_bonus",JSONObject().put("damage",enemyDamage).put("health",enemyHealth))
   if(fullMode) {
    body.put("simulation",fullResult)
-   fun profiles(enemy:Boolean,clan:String,values:List<WarMember>)=JSONArray().apply {values.forEach {put(fullStore.entry(enemy,clan,it)?.optJSONObject("profile")?:JSONObject.NULL)}}
+   fun profiles(enemy:Boolean,clan:String,values:List<WarMember>) =
+    profilesForReport(values,values.map {fullStore.entry(enemy,clan,it)?.optJSONObject("profile")})
    body.put("profiles",JSONObject().put("ours",profiles(false,ownClan!!,ours.values)).put("enemies",profiles(true,enemyClan!!,enemies.values)))
   }
   logRosterState("upload");say("Wysyłam: $ownClan ${ours.resolvedCount}/$ourExpected → $enemyClan ${enemies.resolvedCount}/$enemyExpected. Nie zamykaj aplikacji.")
@@ -1941,6 +2012,6 @@ class WarPreparationOverlay(private val context:Context) {
     status?.text=savedStatus+brawlStatus
     finishReport();if(fullMode&&asPreview)addFullRecovery()},{error->
      if(!testMode&&!previewOnly&&!overwrite&&canOverrideList&&error.message.orEmpty().let {it.contains("Potwierdź aktualizację")||it.contains("już istnieje")}){confirmListUpdate();return@fold}
-     fail(error.message?:"Nie udało się wysłać listy.");if(fullMode)addFullRecovery()})}
+     val message=error.message?:"Nie udało się wysłać listy.";fail(message);if(fullMode)addFullRecovery(message)})}
  }
 }

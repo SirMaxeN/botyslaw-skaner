@@ -12,6 +12,13 @@ class NameMatchTest {
   assertTrue(NameMatch.same("euepz","zdana"))
   assertFalse(NameMatch.same("euepz","Leadbiz"))
  }
+ @Test fun verifiedAvatarCanCorroborateOneGNineConfusion() {
+  assertTrue(NameMatch.gNineConfusion("9opl","gopl"))
+  assertTrue(NameMatch.gNineConfusion("go9l","gogl"))
+  assertFalse(NameMatch.gNineConfusion("9oxl","gopl"))
+  assertFalse(NameMatch.gNineConfusion("9op","gop"))
+  assertFalse(NameMatch.same("9opl","gopl"))
+ }
  @Test fun differentOrShortNamesAreStillRejected() {
   assertFalse(NameMatch.same("JKH","JKG"))
   assertFalse(NameMatch.same("Leadbiz","Tortellini"))

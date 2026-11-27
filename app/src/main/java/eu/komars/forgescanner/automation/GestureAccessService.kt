@@ -175,9 +175,9 @@ class GestureAccessService : AccessibilityService() {
     }
 
     private fun checkGame() {
-        check(attached && gameForeground && interactive()) {
-            "Przywróć Forge Master na pierwszy plan. Nie trzeba restartować gry."
-        }
+        check(attached) { "Sterowanie gestami jest wyłączone." }
+        check(interactive()) { "Odblokuj ekran i wróć do Forge Master." }
+        if (!gameForeground) throw GameForegroundUnavailable()
     }
     private fun interactive(): Boolean = getSystemService(PowerManager::class.java).isInteractive &&
         !getSystemService(KeyguardManager::class.java).isKeyguardLocked

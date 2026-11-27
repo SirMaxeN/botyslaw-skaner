@@ -61,6 +61,25 @@ class BattleOverlay(private val context: Context) {
             file.writeText(lines.joinToString("\n",postfix="\n"))
         }
     }
+    /**
+     * Battle field setup diagnostics (no screenshots): frame size, what detection found and proposed for each field and
+     * what the player confirmed. Uploaded to the bot with the other logs, so a failed auto-marking can be diagnosed remotely.
+     */
+    private fun logSetup(event:String,detail:JSONObject=JSONObject()) {
+        runCatching {
+            val dir=context.getExternalFilesDir("logs")?:context.cacheDir
+            val file=java.io.File(dir,"battle-setup.jsonl")
+            detail.put("event",event).put("side",side).put("size","${width}x$height")
+                .put("app",eu.komars.forgescanner.BuildConfig.VERSION_NAME).put("at",System.currentTimeMillis())
+            val lines=(if(file.exists())file.readLines().takeLast(399) else emptyList())+detail.toString()
+            file.writeText(lines.joinToString("\n",postfix="\n"))
+        }
+    }
+    private fun box(r:Rect?)=r?.let {org.json.JSONArray().put(it.left).put(it.top).put(it.right).put(it.bottom)}
+    private fun layoutJson(bitmap:Bitmap,layout:BattleSetupGeometry.Layout)=JSONObject().put("frame","${bitmap.width}x${bitmap.height}")
+        .put("profile",layout.profile).put("panel",layout.panel?.let {box(Rect(it.left,it.top,it.right,it.bottom))})
+        .put("regions",org.json.JSONArray(layout.regions.keys.sorted()))
+    private fun sendSetupLogs()=runCatching {(context.applicationContext as eu.komars.forgescanner.ScannerApplication).logs.flush(force=true)}
     private var fairySnapshot:Bitmap?=null
     private var fairyHint:String?=null
     private var fairyAbsent=false
@@ -98,11 +117,11 @@ class BattleOverlay(private val context: Context) {
     private var batchPets:Int?=null;private var batchMounted:Boolean?=null
     fun cancelBatch() {if(borrowedPanel)hide()}
     fun batchInteraction(touching:Boolean) {if(borrowedPanel&&touching)shield.hide()}
-    fun scanBatch(box:LinearLayout,progress:TextView?,dragging:()->Boolean,resume:JSONObject?=null,checkpoint:((JSONObject)->Unit)?=null,navigation:((Rect)->Unit)?=null,expectedName:String,identityConfirmedByUser:Boolean=false,done:(Result<JSONObject>)->Unit) {
+    fun scanBatch(box:LinearLayout,progress:TextView?,dragging:()->Boolean,resume:JSONObject?=null,checkpoint:((JSONObject)->Unit)?=null,navigation:((Rect)->Unit)?=null,expectedName:String,identityConfirmedByUser:Boolean=false,verifiedAvatar:Boolean=false,rosterNames:List<String> = emptyList(),done:(Result<JSONObject>)->Unit) {
         hide()
         name="";damage="";health="";weapon="";damageRaw="";healthRaw="";headerRaw="";texts.clear();skillScans=org.json.JSONArray();fairyScan=JSONObject();skillEvidence.clear()
         borrowedPanel=true;panel=box;status=progress;stageLabel=null;warning=null;runRow=null;setupRow=null;compactRow=null;expandButton=null
-        batchExpectedName=expectedName;batchIdentityVerified=false;batchIdentityConfirmedByUser=identityConfirmedByUser
+        batchAvatarVerified=verifiedAvatar;batchRosterNames=rosterNames;batchExpectedName=expectedName;batchIdentityVerified=false;batchIdentityConfirmedByUser=identityConfirmedByUser
         batchComplete=done;batchDragging=dragging;batchResume=resume;batchCheckpoint=checkpoint;batchLayout=null;batchNavigation=navigation;batchLastCheckpoint=null;batchSections=JSONObject()
         if(resume!=null){batchSections=JSONObject(resume.optJSONObject("_sections")?.toString()?:"{}");if(!resume.has("_sections")){if(resume.optString("raw").isNotBlank())batchSections.put("bonuses",true);if(BattleText.weapon(resume.optString("weapon"))!=null)batchSections.put("weapon",true)}}
         CaptureConnection.addStateListener(captureListener)
@@ -251,7 +270,7 @@ class BattleOverlay(private val context: Context) {
             "Zakończ odczyt i zamknij" to { (context.applicationContext as eu.komars.forgescanner.ScannerApplication).closeScanner() })) }
         panel!!.addView(tools)
         setupRow=eu.komars.forgescanner.ui.ScannerAppearance.actionRow(context).also { initial ->
-            initial.addView(eu.komars.forgescanner.ui.ScannerAppearance.overlayAction(context,if(partialSetup("self") || ready("self")) "Kontynuuj" else "Ustaw pole",primary=true) { if(!active) continueSetup() },eu.komars.forgescanner.ui.ScannerAppearance.rowItem(context))
+            initial.addView(eu.komars.forgescanner.ui.ScannerAppearance.overlayAction(context,if(partialSetup("self") || ready("self")) "Kontynuuj" else "Ustaw pole",primary=true) { if(!active) {if(focusRetryAvailable) retrySetupFocus() else continueSetup()} },eu.komars.forgescanner.ui.ScannerAppearance.rowItem(context))
             panel!!.addView(initial,panel!!.indexOfChild(tools))
         }
         idleRows.addAll(listOf(row,repeatRow,tools))
@@ -273,7 +292,7 @@ class BattleOverlay(private val context: Context) {
     }
     fun endSession() { dialogs.resetOpponentSession();hide() }
     fun hide() {
-        val borrowed=borrowedPanel;batchComplete=null;borrowedPanel=false;batchDragging=null;batchResume=null;batchCheckpoint=null;batchNavigation=null;batchLastCheckpoint=null;batchLayout=null;batchExpectedName=null;batchIdentityVerified=false;batchIdentityConfirmedByUser=false
+        focusRetryAvailable=false;focusRetryWaiting=false;val borrowed=borrowedPanel;batchComplete=null;borrowedPanel=false;batchDragging=null;batchResume=null;batchCheckpoint=null;batchNavigation=null;batchLastCheckpoint=null;batchLayout=null;batchExpectedName=null;batchIdentityVerified=false;batchIdentityConfirmedByUser=false
         capturedText.cancel();skillGate.cancel();afterHeader=null;clearProfileSnapshot()
         dialogs.hide();dialogs.clearOpponentDraft()
         idleRows.clear();scanButtons.clear();repeatButtons.clear();manualRecoveryButton=null
@@ -287,6 +306,7 @@ class BattleOverlay(private val context: Context) {
         CaptureConnection.removeStateListener(captureListener)
     }
     private fun fail(message: String) {
+        if(setup) {logSetup("fail",JSONObject().put("index",index).put("key",steps.getOrNull(index)).put("message",message).put("gestureConnected",GestureConnection.isConnected).put("gameForeground",GestureConnection.foregroundGame));sendSetupLogs()}
         if(batchComplete!=null){
             val error=if(batchIdentityVerified)BatchScanException(message,draftSnapshot()) else IllegalStateException(message)
             saveBatch();deliverBatch(Result.failure(error));return
@@ -319,12 +339,43 @@ class BattleOverlay(private val context: Context) {
         val source=if(which=="opponent" && !prefs.contains("battle_opponent")) "self" else which
         return runCatching {
             val o=JSONObject(prefs.getString("battle_$source",null) ?: return false)
-            o.optInt("width")>0 && o.optInt("height")>0 && listOf("name","header","bonuses","weapon","title","skill1","skill2","skill3","fairy").all { o.has(it) } &&
+            o.optInt("width")>0 && o.optInt("height")>0 && listOf("name","header","bonuses","weapon","skill1","skill2","skill3","fairy").all { o.has(it) } &&
                 (source!="self" || (o.has("open") && o.has("close")))
         }.getOrDefault(false)
     }
     private var manualRecoveryButton:Button?=null
     private var failureMessage:String?=null
+    private var focusRetryAvailable=false
+    private var focusRetryWaiting=false
+
+    private fun retrySetupFocus() {
+        if(focusRetryWaiting) {
+            generation++
+            focusRetryWaiting=false
+            status?.text="Próba anulowana."
+            refreshChrome()
+            return
+        }
+        val token=++generation
+        focusRetryWaiting=true
+        refreshChrome()
+        GestureConnection.waitForGameReturn(
+            isCurrent={token==generation && CaptureConnection.state==CaptureState.READY},
+            update={seconds->status?.text="Wróć do głównego ekranu Forge Master. Pozostało $seconds s."},
+            complete={foreground->
+                focusRetryWaiting=false
+                if(foreground)beginSide("self",true)
+                else {
+                    status?.text="Nie wykryto głównego ekranu Forge Master. Wróć do gry i ponów próbę."
+                    refreshChrome()
+                }
+            }
+        )
+    }
+
+    private fun noteSetupFocusFailure(error:Throwable?) {
+        focusRetryAvailable=setup && side=="self" && error is eu.komars.forgescanner.automation.GameForegroundUnavailable
+    }
     private fun updateIndicator() {(context.applicationContext as eu.komars.forgescanner.ScannerApplication).setScannerBusy("battle",active && selection==null)}
     private fun refreshChrome() {
         if(borrowedPanel)return
@@ -358,7 +409,12 @@ class BattleOverlay(private val context: Context) {
         stageLabel?.text=if(compact && scanning) "▶ ${if(stage>=0) "${stage+1}/${keys.size}" else "…"} · NIE DOTYKAJ" else if(setup && active && index<steps.size) "Ustaw ${index+1}/${steps.size}: ${labels[steps[index]]}" else if(setup && active) "Konfiguracja gotowa" else if(scanning && stage>=0) "▶ Krok ${n+1}/${keys.size}: ${labels[runtimeKey]}" else if(scanning) "▶ Przygotowanie skanu" else "⌖ Symulator walki"
         stageLabel?.setTextColor(color)
         (panel?.background as? android.graphics.drawable.GradientDrawable)?.setStroke(dp(2),color)
-        (setupRow?.getChildAt(0) as? Button)?.text=if(partialSetup("self") || ready("self")) "Kontynuuj" else "Ustaw pole"
+        (setupRow?.getChildAt(0) as? Button)?.text=when {
+            focusRetryWaiting -> "Anuluj"
+            focusRetryAvailable -> "Ponów próbę"
+            partialSetup("self") || ready("self") -> "Kontynuuj"
+            else -> "Ustaw pole"
+        }
         if(!active && !isConfigured() && failureMessage==null) status?.text=if(partialSetup("self") || ready("self")) "Konfiguracja przerwana. Wybierz Kontynuuj — wrócę do brakującego pola." else "Wybierz Ustaw pole. Skaner przygotuje odpowiedni ekran gry."
     }
     private fun returnToApp() {
@@ -403,10 +459,11 @@ class BattleOverlay(private val context: Context) {
     }
     private fun frame(action:(Bitmap)->Unit) {
         val token=generation
-        CaptureConnection.requestFreshFrame { bitmap,error ->
-            if(token!=generation || !active) { bitmap?.recycle(); return@requestFreshFrame }
-            if(bitmap==null) { recoverRead(error ?: "Brak obrazu"); return@requestFreshFrame }
-            if(width!=0 && (bitmap.width!=width || bitmap.height!=height)) { bitmap.recycle(); fail("Rozmiar ekranu zmienił się. Ustaw pola ponownie."); return@requestFreshFrame }
+        // A static profile or fairy detail renders no new frame; after the timeout the settled image is used.
+        CaptureConnection.requestSettledFrame { bitmap,error ->
+            if(token!=generation || !active) { bitmap?.recycle(); return@requestSettledFrame }
+            if(bitmap==null) { recoverRead(error ?: "Brak obrazu"); return@requestSettledFrame }
+            if(width!=0 && (bitmap.width!=width || bitmap.height!=height)) { bitmap.recycle(); fail("Rozmiar ekranu zmienił się. Ustaw pola ponownie."); return@requestSettledFrame }
             width=bitmap.width; height=bitmap.height; action(bitmap)
         }
     }
@@ -416,15 +473,18 @@ class BattleOverlay(private val context: Context) {
         }
         if(!forceSetup && !ready(which)) { status?.text="Najpierw skonfiguruj pola w Menu.";return }
         if(!recovering) { scanRecoveries=0;recheckOpponent=false;opponentReprepared=false }
-        failureMessage=null;ownHomeKnown=false
+        focusRetryAvailable=false;focusRetryWaiting=false;failureMessage=null;ownHomeKnown=false
         dialogs.hide();side=which;generation++;active=true;setup=forceSetup;runtimeKey="_prepare";session=null;width=0;height=0;status?.text="Przygotowuję skan. Nie dotykaj gry.";refreshChrome()
         prepareScreen(forceSetup,0)
     }
     private fun prepareScreen(forceSetup:Boolean,attempt:Int,homeStable:Int=0) {
         panel?.visibility=android.view.View.INVISIBLE
         later(180) { frame { bitmap ->
-            val found=detector.observe(bitmap,allowProfileCandidate=borrowedPanel&&side=="opponent")
-            if(borrowedPanel&&found.profile){batchLayout=found;detector.profileClose(bitmap,found)?.let {batchNavigation?.invoke(Rect(it))}}
+            val found=detector.observe(bitmap,allowProfileCandidate=!forceSetup&&side=="opponent")
+            if(found.profile&&side=="opponent") {
+                batchLayout=found
+                if(borrowedPanel)detector.profileClose(bitmap,found)?.let {batchNavigation?.invoke(Rect(it))}
+            }
             val ownHome=side=="self" && BattleHomeProof.isHome(bitmap)
             if(eu.komars.forgescanner.BuildConfig.DEBUG && side=="self" && !ownHome && attempt==0) {
                 runCatching {java.io.FileOutputStream(java.io.File(context.cacheDir,"home-rejected.png")).use {bitmap.compress(Bitmap.CompressFormat.PNG,100,it)}}
@@ -460,7 +520,7 @@ class BattleOverlay(private val context: Context) {
                 }
                 if(side=="self")ownHomeKnown=true
                 if(side=="opponent" && !found.profile) { fail("Otwórz profil przeciwnika w grze i wybierz Skanuj przeciwnika.");return@frame }
-                if(side=="opponent" && !forceSetup && borrowedPanel && found.needsHeaderProof) {
+                if(side=="opponent" && !forceSetup && found.needsHeaderProof) {
                     active=false;scan();return@frame
                 }
                 if(side=="opponent" && !forceSetup && prefs.contains("battle_opponent")) {
@@ -530,6 +590,7 @@ class BattleOverlay(private val context: Context) {
         fields=if(resume) checkpoint else JSONObject()
         index=if(resume) missing else 0
         if(!resume) prefs.edit().remove("battle_setup_$side").remove("battle_$side").apply()
+        logSetup("start",JSONObject().put("resume",resume).put("index",index).put("steps",org.json.JSONArray(steps)))
         status?.text=if(resume) "Kontynuuję od pola ${index+1}/${steps.size}." else "Konfiguracja: zatwierdzaj proponowane pola lub popraw ramkę."
         refreshChrome()
         // prepareScreen returns to the forge; replay only navigation needed by the missing field.
@@ -546,6 +607,7 @@ class BattleOverlay(private val context: Context) {
         if(index>=steps.size) {
             fields.put("width",width).put("height",height)
             prefs.edit().putString("battle_$side",fields.toString()).remove("battle_setup_$side").apply()
+            logSetup("done",JSONObject().put("fields",org.json.JSONArray(steps.filter(fields::has))));sendSetupLogs()
             active=false; setup=false
             status?.text="Pola postaci zapisane. Najpierw konfiguruję badania i wojnę — nie dotykaj ekranu."
             if(side=="self") (context.applicationContext as eu.komars.forgescanner.ScannerApplication).warOverlay.start(false,true) else scan()
@@ -560,8 +622,11 @@ class BattleOverlay(private val context: Context) {
             detector.detect(bitmap,key) { proposal ->
                 if(!active || token!=generation || selectionFrame!==bitmap) return@detect
                 val suggestion=proposal?.region
+                logSetup("proposal",JSONObject().put("index",index).put("key",key).put("found",suggestion!=null).put("reason",proposal?.reason)
+                    .put("box",box(suggestion)).put("layout",runCatching {layoutJson(bitmap,detector.observe(bitmap))}.getOrNull()))
                 selection=ScreenSelectionWindow(context,bitmap,false,{ rect,_,_ ->
                     selection=null
+                    logSetup("confirmed",JSONObject().put("key",key).put("box",box(rect)).put("changed",suggestion==null||suggestion!=rect))
                     releaseSelectionFrame()
                     if(!active || token!=generation) return@ScreenSelectionWindow
                     fields.put(key,JSONObject().put("l",rect.left).put("t",rect.top).put("r",rect.right).put("b",rect.bottom))
@@ -606,16 +671,19 @@ class BattleOverlay(private val context: Context) {
                     } else {proposals[key]=(labels[key]?:key) to (if(fields.has(key))region(key)else geometric);propose(at+1)}
                     return
                 }
+                logSetup("profile-proposals",JSONObject().put("layout",layoutJson(bitmap,layout))
+                    .put("found",JSONObject().apply {proposals.forEach {(key,v)->put(key,box(v.second)?:JSONObject.NULL)}}))
                 selection=ScreenSelectionWindow(context,bitmap,false,{_,_,_->},{releaseSelectionFrame();fail("Konfiguracja przerwana. Wybierz Kontynuuj.")},
                     titleText="Pola profilu postaci",instructionText="Wybierz pole po prawej i popraw jego ramkę. Każdy kolor oznacza inne pole. Zatwierdź cały ekran.",minimumSelectionSize=8,
                     fields=proposals,onFields={values ->
                         selection=null;releaseSelectionFrame()
+                        logSetup("profile-confirmed",JSONObject().put("changed",org.json.JSONArray(values.filter {(key,r)->proposals[key]?.second!=r}.keys.sorted())))
                         if(active && token==generation) {
                             values.forEach {(key,r)->fields.put(key,encoded(r))}
                             fields.put("width",width).put("height",height)
                             prefs.edit().putString("battle_setup_$side",fields.toString()).apply()
                             panel?.visibility=android.view.View.VISIBLE
-                            if(!fields.has("title")) {index=steps.indexOf("title");arm {tap("weapon"){choose()}}}
+                            if(!layout.weaponAbsent&&!fields.has("title")) {index=steps.indexOf("title");arm {tap("weapon"){choose()}}}
                             else if(side=="self")arm {tap("close"){index=steps.size;choose()}}
                             else {index=steps.size;choose()}
                         }
@@ -634,7 +702,10 @@ class BattleOverlay(private val context: Context) {
         GestureConnection.requestArm(width,height) { result ->
             if(!active || token!=generation) return@requestArm
             session=result.getOrNull()
-            if(session==null) fail(result.exceptionOrNull()?.message ?: "Włącz sterowanie gestami") else action()
+            if(session==null) {
+                noteSetupFocusFailure(result.exceptionOrNull())
+                fail(result.exceptionOrNull()?.message ?: "Włącz sterowanie gestami")
+            } else action()
         }
     }
     private fun guard():Boolean {
@@ -657,7 +728,10 @@ class BattleOverlay(private val context: Context) {
             GestureConnection.tap(requireNotNull(session),(if(key=="weapon") r.left+r.width()*.40f else r.exactCenterX()),(if(key=="weapon") r.top+r.height()*.72f else r.exactCenterY())) { result ->
                 if(!active || token!=generation) return@tap
                 shield.hide()
-                if(result.isFailure) fail(result.exceptionOrNull()?.message ?: "Nie udało się kliknąć") else later { next() }
+                if(result.isFailure) {
+                    noteSetupFocusFailure(result.exceptionOrNull())
+                    fail(result.exceptionOrNull()?.message ?: "Nie udało się kliknąć")
+                } else later { next() }
             }
         })
     }
@@ -692,6 +766,7 @@ class BattleOverlay(private val context: Context) {
         later(180) { frame { bitmap ->
             val r=region(key)
             if(!Rect(0,0,bitmap.width,bitmap.height).contains(r) || r.isEmpty) { bitmap.recycle(); fail("Pole poza ekranem. Ustaw pola ponownie."); return@frame }
+            if(key=="bonuses") ProfileCrops.addBonusPage(cropSide(),bitmap,r)
             val crop=Bitmap.createBitmap(bitmap,r.left,r.top,r.width(),r.height())
             if(key=="_skillText" && contrast==0 && eu.komars.forgescanner.BuildConfig.DEBUG)runCatching {
                 java.io.FileOutputStream(java.io.File(context.cacheDir,"skill-latest.png")).use {crop.compress(Bitmap.CompressFormat.PNG,100,it)}
@@ -759,7 +834,7 @@ class BattleOverlay(private val context: Context) {
                             damage=totals.damage.orEmpty();health=totals.health.orEmpty();damageRaw=headerRaw;healthRaw=headerRaw
                             fun acceptHeader() = verifyBatchName {
                                 saveBatch("header")
-                                if(borrowedPanel)rewindList() else {val resume=afterHeader;afterHeader=null;resume?.invoke()}
+                                if(borrowedPanel||batchLayout?.needsHeaderProof==true)rewindList() else {val resume=afterHeader;afterHeader=null;resume?.invoke()}
                             }
                             if(batchLayout?.needsHeaderProof==true&&!headerReadable) {
                                 readTotals(0) {
@@ -771,24 +846,69 @@ class BattleOverlay(private val context: Context) {
                     }
                 }
             }
-            if(!borrowedPanel)rewindList()
+            if(!borrowedPanel&&batchLayout?.needsHeaderProof!=true)rewindList()
         }}
     }
+    private var batchAvatarVerified=false
+    private var batchRosterNames:List<String> = emptyList()
+
     private fun verifyBatchName(next:()->Unit) {
         val expected=batchExpectedName
         if(expected==null){next();return}
-        fun matches()=NameMatch.same(BattleText.playerName(name),expected)
-        fun accept(){batchIdentityVerified=true;next()}
-        if(batchIdentityConfirmedByUser){name=expected;accept();return}
-        if(matches()){accept();return}
-        if(!fields.has("_batchName")){fail("Nie potwierdzono nicku $expected (OCR: $name).");return}
-        read("_batchName",4,contrast=1) {raw ->
-            name=BattleText.playerName(raw)
-            if(matches())accept() else fail("Nie potwierdzono nicku $expected (OCR: $name).")
+        fun matches():Boolean {
+            val actual=BattleText.normalize(name)
+            val target=BattleText.normalize(expected)
+            if(actual!=target && batchRosterNames.any { BattleText.normalize(it)==actual })return false
+            return NameMatch.same(name,expected) || (batchAvatarVerified && NameMatch.gNineConfusion(name,expected))
         }
+        fun accept(){name=expected;batchIdentityVerified=true;next()}
+        if(batchIdentityConfirmedByUser || matches()){accept();return}
+        val nameField=if(fields.has("_batchName"))"_batchName" else "name"
+        fun retry(pass:Int) {
+            if(pass>3 || !fields.has(nameField)) {
+                confirmBatchName(expected,::accept)
+                return
+            }
+            read(nameField,scale=if(pass==1)3 else 4,contrast=pass) {raw ->
+                val detected=BattleText.playerName(raw)
+                if(detected.isNotBlank())name=detected
+                if(matches())accept() else retry(pass+1)
+            }
+        }
+        retry(1)
     }
+
+    private fun confirmBatchName(expected:String,accept:()->Unit) {
+        val token=generation
+        status?.text="Sprawdź nick w otwartym profilu."
+        val themed=android.view.ContextThemeWrapper(context,eu.komars.forgescanner.R.style.ScannerDialogTheme)
+        val image=ProfileCrops.get("external","name")
+        val builder=AlertDialog.Builder(themed)
+            .setTitle("Czy to profil gracza $expected?")
+            .setMessage("Odczytany nick: ${name.ifBlank {"nieczytelny"}}. Sprawdź nazwę na ekranie gry.")
+            .setPositiveButton("Tak, skanuj dalej") {_,_ ->
+                if(active && token==generation){listPrompt=null;accept()}
+            }
+            .setNegativeButton("To inny gracz") {_,_ ->
+                if(active && token==generation){listPrompt=null;stopUnverifiedProfile(expected)}
+            }
+        if(image!=null)builder.setView(android.widget.ImageView(themed).apply {
+            setImageBitmap(image);adjustViewBounds=true;scaleType=android.widget.ImageView.ScaleType.FIT_CENTER
+        })
+        val prompt=builder.create()
+        prompt.setOnCancelListener {if(active && token==generation){listPrompt=null;stopUnverifiedProfile(expected)}}
+        listPrompt=prompt
+        prompt.window?.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY)
+        prompt.show()
+    }
+
+    private fun stopUnverifiedProfile(expected:String) {
+        if(batchComplete!=null)deliverBatch(Result.failure(UnverifiedBatchIdentity("Nie potwierdzono, że otwarty profil to $expected.")))
+    }
+    internal class UnverifiedBatchIdentity(message:String):IllegalStateException(message)
+
     private fun clearProfileSnapshot() {
-        quickSkills.clear();quickSkillPending=0;afterQuickSkills=null
+        weaponSlotEmpty=false;quickSkills.clear();quickSkillPending=0;afterQuickSkills=null
         fairySnapshot?.let {if(!it.isRecycled)it.recycle()};fairySnapshot=null;fairyGlyph=null;fairyFont=null;fairyHint=null;fairyAbsent=false;batchPets=null;batchMounted=null
     }
     private fun emptyProfileSlot(image:Bitmap,layout:BattleSetupGeometry.Layout,key:String,r:Rect):Boolean {
@@ -812,11 +932,32 @@ class BattleOverlay(private val context: Context) {
             AscensionStars.count(band.width(),band.height(),px,q.width*q.height)}
         skillAscensionRead=AscensionStars.agreed(counts)
     }
+    private var weaponSlotEmpty=false
+
+    private fun cropSide()=if(batchComplete!=null)"external" else side
+    /** Crops for the manual editor: each field shows the part of the game screen it comes from. */
+    private fun keepCrops(image:Bitmap,layout:BattleSetupGeometry.Layout) {
+        val s=cropSide();ProfileCrops.clear(s)
+        fun area(key:String)=(if(fields.has(key))region(key) else null)?:layout.regions[key]?.let {Rect(it.left,it.top,it.right,it.bottom)}
+        fun union(keys:List<String>)=keys.mapNotNull(::area).takeIf {it.isNotEmpty()}?.reduce {a,b->Rect(a).apply {union(b)}}
+        val pad=maxOf(4,image.width/90)
+        ProfileCrops.put(s,"name",image,area("name"),pad)
+        ProfileCrops.put(s,"header",image,area("header"),pad)
+        ProfileCrops.put(s,"fairy",image,area("fairy"),pad)
+        ProfileCrops.put(s,"weapon",image,area("weapon"),pad)
+        ProfileCrops.put(s,"bonuses",image,area("bonuses"),pad)
+        for(i in 1..3)ProfileCrops.put(s,"skill$i",image,area("skill$i"),pad*3)
+        ProfileCrops.put(s,"pets",image,union((1..3).map {"pet$it"}),pad*2)
+        ProfileCrops.put(s,"mount",image,area("mount"),pad)
+    }
     private fun snapshotProfile(image:Bitmap) {
         // The single fight (1 na 1) uses the same first-frame reads as clan scans: quick skills, levels, stars, pets, mount.
         run {
-            val layout=if(borrowedPanel)batchLayout?:detector.observe(image) else detector.observe(image);val p=layout.panel
+            val layout=if(side=="opponent")batchLayout?:detector.observe(image) else detector.observe(image)
+            val p=layout.panel
+            weaponSlotEmpty=layout.profile&&layout.weaponAbsent
             runCatching {readSkillAscension(image,layout)}
+            runCatching {keepCrops(image,layout)}
             if(layout.profile&&p!=null) {
                 val bg=image.getPixel((p.left+maxOf(3,p.width/50)).coerceIn(0,image.width-1),(p.top+p.height/2).coerceIn(0,image.height-1))
                 fun presence(key:String):Boolean? {val q=layout.regions[key]?:return null;if(q.left<0||q.top<0||q.right>image.width||q.bottom>image.height)return null
@@ -1029,6 +1170,12 @@ class BattleOverlay(private val context: Context) {
         if(headerPending>0){afterHeader={readWeapon()};status?.text="Kończę analizę obrażeń i zdrowia z pierwszego obrazu.";return}
         if(!headerReadable){readTotals(0){readWeapon()};return}
         saveBatch("bonuses")
+        if(weaponSlotEmpty) {
+            weapon=BattleText.NO_WEAPON
+            saveBatch("weapon")
+            scanSkills(0)
+            return
+        }
         if(borrowedPanel&&batchSections.optBoolean("weapon")&&BattleText.weapon(batchResume?.optString("weapon").orEmpty())!=null) {weapon=batchResume!!.getString("weapon");scanSkills(0);return}
         skillGate=CaptureAnalysisGate();weaponAttempts=0;weaponReadable=false;skillGate.beginCapture()
         captureWeapon {skillGate.finishCapture();completeWeaponRead()}
@@ -1044,6 +1191,7 @@ class BattleOverlay(private val context: Context) {
                 if(box==null){image.recycle();fail("Nie rozpoznano granic okna broni.");return@frame}
                 val r=Rect(box.left+3,box.top+3,box.right-3,box.bottom-3)
                 val crop=Bitmap.createBitmap(image,r.left,r.top,r.width(),r.height());image.recycle()
+                runCatching {ProfileCrops.put(cropSide(),"weaponDetail",crop,Rect(0,0,crop.width,crop.height))}
                 gate.submitAnalysis()
                 capturedText.read(crop,{raw ->
                     raw.lines().any {line->val n=BattleText.normalize(line);(n.contains("obrazenia") || n.contains("damage")) && !line.contains('%')} && BattleText.weapon(raw)!=null

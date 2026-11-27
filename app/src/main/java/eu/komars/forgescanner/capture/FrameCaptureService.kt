@@ -52,7 +52,7 @@ class FrameCaptureService : Service() {
     private var capturedContentWasVisible = false
     private var frameRequest: PendingFrame? = null
 
-    private data class PendingFrame(val callback: FrameCallback, val newerThan: Long? = null)
+    private data class PendingFrame(val callback: FrameCallback, val newerThan: Long? = null, val settled: Boolean = false)
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -151,7 +151,7 @@ class FrameCaptureService : Service() {
     }
 
     /** Called by CaptureConnection; pixels are copied only for this explicit request. */
-    internal fun requestFrame(callback: FrameCallback, freshOnly: Boolean = false) {
+    internal fun requestFrame(callback: FrameCallback, freshOnly: Boolean = false, settled: Boolean = false) {
         worker.post {
             val reader = imageReader
             if (closed || reader == null || virtualDisplay == null) {
@@ -172,14 +172,21 @@ class FrameCaptureService : Service() {
                 deliver(callback, null, "Ekran zmienił rozmiar. Spróbuj odczytu ponownie.")
                 return@post
             }
-            val pending = PendingFrame(callback, if (freshOnly) latestImage?.timestamp ?: -1L else null)
+            val pending = PendingFrame(callback, if (freshOnly) latestImage?.timestamp ?: -1L else null, settled)
             frameRequest = pending
             latestImage?.let(::completePendingFrame)
             if (frameRequest !== pending) return@post
             worker.postDelayed({
                 if (frameRequest === pending) {
                     frameRequest = null
-                    deliver(callback, null, "Brak nowej klatki. Otwórz ekran gry i spróbuj ponownie.")
+                    // A captured app renders only when it changes (single-app sharing, a static profile or fairy
+                    // detail). No new frame for the whole timeout means the screen is settled and the latest
+                    // image is what it shows; only callers that accept that ask for it.
+                    val settledImage = latestImage?.takeIf { pending.settled && capturedContentVisible }
+                    if (settledImage != null) {
+                        try { deliver(callback, bitmapFromImage(settledImage), null) }
+                        catch (_: Exception) { deliver(callback, null, "Nie udało się odczytać obrazu. Spróbuj ponownie.") }
+                    } else deliver(callback, null, "Brak nowej klatki. Otwórz ekran gry i spróbuj ponownie.")
                 }
             }, FRAME_TIMEOUT_MS)
         }

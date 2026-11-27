@@ -21,6 +21,11 @@ class CalibrationFlow {
         return AutoScanStep.entries.first().also { current = it }
     }
 
+    fun rewindFromHome() {
+        isRepair = false
+        current = AutoScanStep.entries.firstOrNull { it.isNavigation || it !in approvedFields }
+    }
+
     fun beginRepair(step: AutoScanStep): AutoScanStep {
         approvedFields.clear()
         isRepair = true

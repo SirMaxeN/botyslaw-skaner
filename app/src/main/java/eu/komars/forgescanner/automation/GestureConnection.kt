@@ -6,6 +6,9 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 
+internal class GameForegroundUnavailable :
+    IllegalStateException("Wróć do głównego ekranu Forge Master i ponów próbę.")
+
 typealias GestureCompletion = (Result<Unit>) -> Unit
 typealias GestureStateListener = (connected: Boolean, foregroundGame: Boolean, detail: String?) -> Unit
 
@@ -59,10 +62,60 @@ object GestureConnection {
     }
     fun removeStateListener(listener: GestureStateListener) = onMain { listeners -= listener }
 
+    private var armGeneration = 0L
+
     fun requestArm(width: Int, height: Int, callback: (Result<GestureSession>) -> Unit) = onMain {
-        val current = service
-        if (current == null) callback(Result.failure(IllegalStateException("Włącz sterowanie gestami w ustawieniach dostępności, a potem ponownie otwórz grę.")))
-        else callback(runCatching { current.arm(width, height) })
+        val request = ++armGeneration
+        val deadline = android.os.SystemClock.uptimeMillis() + 2000
+        fun tryArm() {
+            if (request != armGeneration) return
+            val current = service
+            when {
+                current != null && foregroundGame -> callback(runCatching { current.arm(width, height) })
+                android.os.SystemClock.uptimeMillis() < deadline -> handler.postDelayed(::tryArm, 100)
+                current == null -> callback(Result.failure(IllegalStateException("Włącz sterowanie gestami w ustawieniach dostępności, a potem ponownie otwórz grę.")))
+                else -> callback(Result.failure(GameForegroundUnavailable()))
+            }
+        }
+        tryArm()
+    }
+
+    fun waitForGameReturn(isCurrent: () -> Boolean, update: (Int) -> Unit, complete: (Boolean) -> Unit) = onMain {
+        val deadline = android.os.SystemClock.uptimeMillis() + 10_000
+        var finished = false
+        var reading = false
+        fun finish(ready: Boolean) {
+            if (finished || !isCurrent()) return
+            finished = true
+            complete(ready)
+        }
+        fun tick() {
+            if (finished || !isCurrent()) return
+            val remaining = deadline - android.os.SystemClock.uptimeMillis()
+            if (remaining <= 0) {
+                finish(false)
+                return
+            }
+            update(((remaining + 999) / 1000).toInt())
+            if (isConnected && foregroundGame && !reading) {
+                reading = true
+                eu.komars.forgescanner.capture.CaptureConnection.requestSettledFrame { bitmap, _ ->
+                    reading = false
+                    if (bitmap != null) {
+                        val home = try {
+                            !finished && isCurrent() && isConnected && foregroundGame &&
+                                android.os.SystemClock.uptimeMillis() < deadline &&
+                                eu.komars.forgescanner.battle.BattleHomeProof.isHome(bitmap)
+                        } finally {
+                            bitmap.recycle()
+                        }
+                        if (home) finish(true)
+                    }
+                }
+            }
+            if (!finished) handler.postDelayed(::tick, minOf(350, remaining))
+        }
+        tick()
     }
 
     fun tap(session: GestureSession, x: Float, y: Float, callback: GestureCompletion) = onMain {
@@ -89,6 +142,7 @@ object GestureConnection {
     }
 
     fun cancel(reason: String = "Automatyczny skan został zatrzymany.") = onMain {
+        armGeneration++
         val restore = afterGesture
         runCatching { service?.cancelRun(reason) }
         if (!inFlight) {
@@ -165,6 +219,7 @@ object GestureConnection {
         val wasHeld = heldCorridor
         inFlight = true; shieldGeneration++
         val generation = shieldGeneration
+        armGeneration++
         val restore = afterGesture
         var completed = false
         val completion: GestureCompletion = completion@{ result ->

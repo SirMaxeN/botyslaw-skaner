@@ -3,10 +3,18 @@ package eu.komars.forgescanner.battle
 /** Closed avatar frames identify rows; text/rank holes in card backgrounds cannot split players. */
 internal object RosterAvatarGeometry {
  data class Located(val avatar:RosterBox,val row:RosterRowGeometry.Row)
- private fun background(c:Int):Boolean {
-  val r=c ushr 16 and 255;val g=c ushr 8 and 255;val b=c and 255
-  return (minOf(r,g,b)>=185&&maxOf(r,g,b)<=242&&maxOf(r,g,b)-minOf(r,g,b)<=12) || (r<100&&g>110&&b>180&&b>g*.95&&g>r*1.25)
+ /**
+  * The card colour of one row, whatever the game theme: the most common colour right of the avatar on its centre line
+  * (gray and the blue own-row card in the default theme). Null when no colour covers half of that line.
+  */
+ private fun cardColour(w:Int,p:IntArray,y:Int,start:Int,end:Int):Int? {
+  fun bucket(c:Int)=((c ushr 20 and 15) shl 8) or ((c ushr 12 and 15) shl 4) or (c ushr 4 and 15)
+  val line=(start until end).map {p[y*w+it]}
+  val common=line.groupingBy(::bucket).eachCount().maxByOrNull {it.value}?.key?:return null
+  val card=line.first {bucket(it)==common}
+  return card.takeIf {line.count {near(it,card)}>=line.size*.5}
  }
+ private fun near(c:Int,card:Int)=(0..2).all {shift->kotlin.math.abs((c ushr (8*shift) and 255)-(card ushr (8*shift) and 255))<=18}
  fun find(w:Int,h:Int,p:IntArray):List<Located> {
   if(w<40||h<40||p.size!=w*h)return emptyList()
   val sw=(w*.30).toInt();val seen=BooleanArray(sw*h);val queue=IntArray(seen.size);val found=mutableListOf<Located>()
@@ -33,8 +41,9 @@ internal object RosterAvatarGeometry {
    }
    if(sides.any {it<13})continue
    val cy=(t+b)/2;val start=minOf(w-1,(r+width*.1).toInt());val end=(w*.97).toInt()
-   if(end<=start||(start until end).count {background(p[cy*w+it])}<(end-start)*.5)continue
-   val right=(r until w).lastOrNull {background(p[cy*w+it])}?.plus(1)?:continue
+   if(end<=start)continue
+   val card=cardColour(w,p,cy,start,end)?:continue
+   val right=(r until w).lastOrNull {near(p[cy*w+it],card)}?.plus(1)?:continue
    found+=Located(RosterBox(l,t,r,b),RosterRowGeometry.Row(maxOf(0,(l-width*.18).toInt()),maxOf(0,(t-width*.17).toInt()),right,minOf(h,(b+width*.17).toInt())))
   }
   val unique=mutableListOf<Located>()

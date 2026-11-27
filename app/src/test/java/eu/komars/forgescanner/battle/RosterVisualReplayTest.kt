@@ -13,6 +13,15 @@ class RosterVisualReplayTest {
   assertEquals("The screenshot has six fully framed avatars; the blue last one is clipped",6,cards.size)
   assertTrue(cards.all {it.avatar.bottom<h})
  }
+ /** Game themes recolour the cards; rows are found from the avatar frames and each row's own card colour. */
+ @Test fun recolouredCardsOfAnotherThemeAreStillFound() {
+  for(name in listOf("roster-current","test25-roster-clean","roster-duplicates")) {
+   val (w,h,p)=frame(name)
+   val themed=IntArray(p.size) {i ->val c=p[i];val r=c ushr 16 and 255;val g=c ushr 8 and 255;val b=c and 255
+    if(minOf(r,g,b)>=185&&maxOf(r,g,b)-minOf(r,g,b)<=12) (0xff000000.toInt() or ((r*.80).toInt() shl 16) or ((g*.92).toInt() shl 8) or (b*.70).toInt()) else c}
+   assertEquals(name,RosterCardLayout.cards(w,h,p).size,RosterCardLayout.cards(w,h,themed).size)
+  }
+ }
  @Test fun actualCardsRemainTheSamePeopleAfterSubpixelScrollAndChangedOcrNames() {
   for(name in listOf("roster-current","test25-roster-clean","roster-duplicates")) {
    val (w,h,p)=frame(name);val cards=RosterCardLayout.cards(w,h,p);assertEquals(name,6,cards.size)

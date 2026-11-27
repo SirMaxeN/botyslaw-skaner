@@ -116,9 +116,51 @@ class AutoScanOverlay(private val context: Context, private val calibrations: Ca
 
     init {
         GestureConnection.addStateListener { _, foreground, detail ->
-            if (running && !foreground) stop(detail ?: "Wyjście z gry — automatyczny skan zatrzymany.")
-            else if (validationUsesGestures() && !foreground) cancelValidation(detail ?: "Gra nie jest widoczna — zatrzymano gesty.")
+            if (running && !foreground) {
+                focusRetryAvailable = true
+                stop(detail ?: "Wyjście z gry — automatyczny skan zatrzymany.")
+            }
+            else if (validationUsesGestures() && !foreground) {
+                focusRetryAvailable = true
+                cancelValidation(detail ?: "Gra nie jest widoczna — zatrzymano gesty.")
+            }
         }
+    }
+
+    private var focusRetryAvailable = false
+    private var focusRetryWaiting = false
+
+    private fun retryGameFocus() {
+        if (focusRetryWaiting) return
+        val token = ++generation
+        focusRetryWaiting = true
+        show()
+        GestureConnection.waitForGameReturn(
+            isCurrent = { token == generation && CaptureConnection.state == CaptureState.READY },
+            update = { seconds ->
+                status = "Wróć do głównego ekranu Forge Master. Pozostało $seconds s."
+                liveLabel?.text = status
+            },
+            complete = { foreground ->
+                focusRetryWaiting = false
+                if (!foreground) {
+                    status = "Nie wykryto ekranu z młotkami. Wróć do gry i ponów próbę."
+                    show()
+                } else {
+                    focusRetryAvailable = false
+                    if (calibrationFlow.current == null) {
+                        checkScreenOnStart = true
+                        start()
+                    } else {
+                        screenFlow.observe(GameNavigationGraph.Screen.HOME)
+                        calibrationFlow.rewindFromHome()
+                        automaticSetupAttempted = null
+                        status = "Wracam do zapisanych pól konfiguracji."
+                        show()
+                    }
+                }
+            }
+        )
     }
 
     private var compactIcons=false
@@ -148,7 +190,7 @@ class AutoScanOverlay(private val context: Context, private val calibrations: Ca
     fun show() {
         if (CaptureConnection.state != CaptureState.READY || selecting) return
         if (!running && !validationUsesGestures()) { touchShield.hide(); GestureConnection.beforeGesture = null; GestureConnection.afterGesture = null; GestureConnection.inputSettleMillis = null }
-        if(compactIcons && !running && !validating && !returningHome) {showIconBar();return}
+        if(compactIcons && !focusRetryAvailable && !running && !validating && !returningHome) {showIconBar();return}
         if (running && reuseRunningPanel()) return
         removePanel()
         val box = LinearLayout(context).apply {
@@ -177,8 +219,18 @@ class AutoScanOverlay(private val context: Context, private val calibrations: Ca
         }
         if (setup != null && !running && !validating) box.addView(text(ResourceSetupScreens.forStep(setup).instruction, 11f))
         val actions = ScannerAppearance.actionRow(context)
-        if(!running && !validating && !returningHome) box.addView(button("Zwiń do ikon") {compactIcons=true;show()})
-        if (validating) {
+        if(!focusRetryAvailable && !running && !validating && !returningHome) box.addView(button("Zwiń do ikon") {compactIcons=true;show()})
+        if (focusRetryWaiting) {
+            actions.addView(button("Anuluj") {
+                generation++
+                focusRetryWaiting = false
+                status = "Próba anulowana."
+                show()
+            }, weight())
+        } else if (focusRetryAvailable) {
+            actions.addView(button("Ponów próbę") { retryGameFocus() }, weight())
+            actions.addView(button("Menu") { menu() }, weight())
+        } else if (validating) {
             actions.addView(button(if (returningHome) "STOP" else "Anuluj") { if (returningHome) (context.applicationContext as ScannerApplication).closeScanner() else cancelValidation() }, weight())
         } else if (running) {
             actions.addView(button("STOP") { (context.applicationContext as ScannerApplication).closeScanner() }, weight())
@@ -232,7 +284,7 @@ class AutoScanOverlay(private val context: Context, private val calibrations: Ca
             GestureConnection.inputSettleMillis = { touchShield.inputSettleMillis() }
         }
 
-            if(setupRequested && !running && !validating && setup!=null && automaticSetupAttempted!=setup) {
+            if(setupRequested && !focusRetryAvailable && !running && !validating && setup!=null && automaticSetupAttempted!=setup) {
             automaticSetupAttempted=setup
             handler.post {if(calibrationFlow.current==setup && !running && !selecting && !validating)configure(setup)}
         }
@@ -272,7 +324,7 @@ class AutoScanOverlay(private val context: Context, private val calibrations: Ca
     }
 
     fun hide() {
-        removePreviewReturn();setupRequested=false;screenFlow.reset();pendingSetupDestination=null
+        focusRetryAvailable=false;focusRetryWaiting=false;removePreviewReturn();setupRequested=false;screenFlow.reset();pendingSetupDestination=null
         generation++; runner.cancel(); cancel(); removePanel()
         selector?.close(); selector = null
         selectedBitmap?.let(::recycle); selectedBitmap = null
@@ -305,7 +357,7 @@ class AutoScanOverlay(private val context: Context, private val calibrations: Ca
 
     private fun start() {
         if (running || validating || selecting) return
-        scanEvents.clear(); scanStartedAt = java.time.Instant.now()
+        focusRetryAvailable=false;scanEvents.clear(); scanStartedAt = java.time.Instant.now()
         if (!ready()) { status = "Uzupełnij brakujące pola ekranów w konfiguracji."; show(); return }
         generation++; counterCache.clear(); calibrationFlow.clear(); automaticSetupAttempted = null; completed = false
         returningHome = true; validating = true
@@ -314,7 +366,7 @@ class AutoScanOverlay(private val context: Context, private val calibrations: Ca
         val token = generation
         GestureConnection.requestArm(bounds.width(), bounds.height()) { result ->
             if (token != generation || !returningHome || CaptureConnection.state != CaptureState.READY) { GestureConnection.cancel(); return@requestArm }
-            result.fold({ gesture = it; returnHome(token) }, { fail(it.message ?: "Nie można uruchomić gestów.") })
+            result.fold({ gesture = it; returnHome(token) }, { focusRetryAvailable=it is eu.komars.forgescanner.automation.GameForegroundUnavailable;fail(it.message ?: "Nie można uruchomić gestów.") })
         }
     }
 
@@ -585,10 +637,8 @@ class AutoScanOverlay(private val context: Context, private val calibrations: Ca
         if (choices.isEmpty()) {
             builder.setMessage(analysis.error ?: "Nie udało się potwierdzić odczytu. Możesz spróbować ponownie bez zmiany ramki.")
         } else {
-            val labels = choices.map { candidate ->
-                (if (candidate.approximate) "≈ " else "") +
-                    NumberFormat.getIntegerInstance(Locale.forLanguageTag("pl-PL")).format(candidate.value)
-            }.toTypedArray()
+            val formatter = NumberFormat.getIntegerInstance(Locale.forLanguageTag("pl-PL"))
+            val labels = choices.map { OcrChoices.label(it, formatter::format) }.toTypedArray()
             // Tapping a value is an explicit choice; no value is preselected or auto-accepted.
             builder.setItems(labels) { _, which ->
                 if (activePrompt() && which in choices.indices) {
@@ -994,7 +1044,7 @@ class AutoScanOverlay(private val context: Context, private val calibrations: Ca
                 GestureConnection.tap(session, rect.exactCenterX(), rect.exactCenterY()) { tapped ->
                     if (token != generation || !validating) return@tap
                     gesture = null; GestureConnection.cancel()
-                    if (tapped.isFailure) { validating = false; fail(tapped.exceptionOrNull()?.message ?: "Nie udało się przejść do ekranu.") }
+                    if (tapped.isFailure) { focusRetryAvailable=tapped.exceptionOrNull() is eu.komars.forgescanner.automation.GameForegroundUnavailable;validating = false; fail(tapped.exceptionOrNull()?.message ?: "Nie udało się przejść do ekranu.") }
                     else {
                         screenFlow.completed(action)
                         handler.postDelayed({
@@ -1005,7 +1055,7 @@ class AutoScanOverlay(private val context: Context, private val calibrations: Ca
                         },350)
                     }
                 }
-            }, { validating = false; fail(it.message ?: "Włącz gesty i ponownie otwórz grę.") })
+            }, { focusRetryAvailable=it is eu.komars.forgescanner.automation.GameForegroundUnavailable;validating = false; fail(it.message ?: "Włącz gesty i ponownie otwórz grę.") })
         }
     }
     private fun captureSetupDestination(step: AutoScanStep, token: Int, attempt: Int) {
@@ -1091,9 +1141,9 @@ class AutoScanOverlay(private val context: Context, private val calibrations: Ca
     }
     private fun menu() {
         val actions = mutableListOf<Pair<String, () -> Unit>>()
-        actions += "Zwiń do ikon" to {compactIcons=true;show()}
+        actions += "Zwiń do ikon" to {focusRetryAvailable=false;compactIcons=true;show()}
         if (ready()) actions += "Ponowny odczyt" to { start() }
-        actions += "Ustaw od początku" to { setupRequested=true;screenFlow.reset();pendingSetupDestination=null;calibrationFlow.beginAll(); automaticSetupAttempted = null; status = "Zacznij od ekranu młotków."; show() }
+        actions += "Ustaw od początku" to { focusRetryAvailable=false;setupRequested=true;screenFlow.reset();pendingSetupDestination=null;calibrationFlow.beginAll(); automaticSetupAttempted = null; status = "Zacznij od ekranu młotków."; show() }
         actions += "Popraw pola wybranego ekranu" to { chooseStep() }
         actions += "Manualny odczyt" to { hide(); val app = context.applicationContext as ScannerApplication; app.automaticMode = false; app.overlay.show() }
         actions += "Wróć do aplikacji" to { openApp(false) }
@@ -1102,7 +1152,7 @@ class AutoScanOverlay(private val context: Context, private val calibrations: Ca
             .setItems(actions.map { it.first }.toTypedArray()) { _, which -> actions[which].second() }.create())
     }
     private fun chooseStep() = showDialog(AlertDialog.Builder(context).setTitle("Wybierz pole — otworzę ustawienia jego ekranu").setItems(AutoScanStep.entries.map { step -> step.title }.toTypedArray()) { _, which ->
-        generation++; selecting = false; screenFlow.reset();pendingSetupDestination=null;calibrationFlow.beginRepair(AutoScanStep.entries[which]); automaticSetupAttempted = null; status = "Otwórz ekran właściwy dla tego pola."; show()
+        generation++; focusRetryAvailable=false;selecting = false; screenFlow.reset();pendingSetupDestination=null;calibrationFlow.beginRepair(AutoScanStep.entries[which]); automaticSetupAttempted = null; status = "Otwórz ekran właściwy dla tego pola."; show()
     }.create())
     private var previewReturn:View?=null
     private fun removePreviewReturn() {previewReturn?.let {runCatching {manager.removeViewImmediate(it)}};previewReturn=null}
