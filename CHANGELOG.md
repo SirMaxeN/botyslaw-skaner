@@ -1,6 +1,10 @@
 # Change log
 
 
+## 1.7.6 (73) — Google Play (2026-11-28, skill rarity colours in the profile editor)
+
+- The skill pickers in the manual profile editor show each skill's rarity with a coloured dot, like the fairy picker: ⚪ common, 🟢 rare, 🔵 epic, 🟡 legendary, 🔴 ultimate, 🟣 mythic (three skills per rarity, per forgemaster.pro). Selection and saved data are unchanged.
+
 ## 1.7.5 (72) — Google Play (2026-11-27)
 
 - Profiles remain scannable with empty equipment slots. A confirmed empty weapon slot skips the weapon detail screen and keeps the displayed damage and health.

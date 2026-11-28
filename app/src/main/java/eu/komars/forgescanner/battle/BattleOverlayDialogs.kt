@@ -87,6 +87,12 @@ class BattleOverlayDialogs(private val context:Context,private val onMinimized:(
             }
         }.apply { setBackgroundColor(Style.BACKGROUND);addView(body) } to body
     }
+    /** Skill picker entry with its rarity colour, like the fairy picker. The 18 skills come in rarity order, three per rarity. */
+    private fun skillChoice(skill:BattleSkill):String {
+        val rarity=listOf("⚪ zwykła","🟢 rzadka","🔵 epicka","🟡 legendarna","🔴 ostateczna","🟣 mityczna")[skill.ordinal/3]
+        return "${rarity.substringBefore(' ')} ${skill.label} · ${rarity.substringAfter(' ')}"
+    }
+
     private fun label(body:LinearLayout,text:String) { body.addView(TextView(dialogContext).apply { this.text=text;setTextColor(Style.FOREGROUND);textSize=14f;setPadding(0,12,0,6) }) }
     private fun field(body:LinearLayout,title:String,value:String):EditText {
         label(body,title)
@@ -231,7 +237,7 @@ class BattleOverlayDialogs(private val context:Context,private val onMinimized:(
             val skillCrop=crop("skill${index+1}","Z gry: umiejętność ${index+1}")
             label(body,"Umiejętność ${index+1}")
             val pick=Spinner(dialogContext)
-            pick.adapter=ArrayAdapter(dialogContext,android.R.layout.simple_spinner_dropdown_item,listOf("Wybierz umiejętność…","Brak umiejętności")+BattleSkill.entries.map { it.label })
+            pick.adapter=ArrayAdapter(dialogContext,android.R.layout.simple_spinner_dropdown_item,listOf("Wybierz umiejętność…","Brak umiejętności")+BattleSkill.entries.map { skillChoice(it) })
             val type=runCatching { BattleSkill.valueOf(prior?.optString("type").orEmpty()) }.getOrNull()
             pick.setSelection(if(type!=null) type.ordinal+2 else if(prior?.optBoolean("empty")==true || (o.optBoolean("skillsReviewed") && prior==null)) 1 else 0)
             body.addView(pick)
