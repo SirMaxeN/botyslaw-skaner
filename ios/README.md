@@ -51,7 +51,7 @@ bez podpisywania (`CODE_SIGNING_ALLOWED=NO`).
 ## 4. Pierwsza próba odczytu
 
 1. Otwórz Botysława na iPadzie, zezwól na powiadomienia, naciśnij systemowy przycisk transmisji i wybierz **Botysław**. Przełącz się do Forge Master w pionie, na pełnym ekranie.
-2. Zostań chwilę na ekranie głównym. Pokaż klucze i koszt ×1 na ekranie wierzchowców i otwórz listę od góry. Poczekaj na sygnał, przewiń powoli o 3–4 rzędy lub mniej i zostaw co najmniej jeden wspólny rząd. Zatrzymaj listę i poczekaj na kolejny sygnał. Na dole zamknij listę. Pokaż bilety i cenę ×5 w Umiejętnościach, a potem tak samo przewiń listę Zwierzaków. Opcjonalnie otwórz Drzewo technologii. Jeśli powiadomienia się nie pojawiają, przewijaj powoli i rób krótkie przerwy.
+2. Stay on the home screen briefly. Show the mount keys and ×1 cost, then follow the scrolling prompt. Start at the top and hold the drag at the end. Open Skills to show tickets and the ×5 cost, then scroll the Pets list the same way. Optionally open Technology to show the vials.
 3. Zatrzymaj transmisję w Centrum sterowania i wróć do aplikacji. Porównaj odczyty z ekranem gry. Sprawdź, czy szczególnie młotki, koszty i liczniki z sufiksem `k`/`m` mają prawidłowe wartości. Sprawdź liczbę wierzchowców (bez jednego bazowego) i zwierzaków lub jajek (bez trzech bazowych). Jeśli wcięło rząd lub pole pozostało puste, popraw liczbę albo zeskanuj ponownie wolniej. Pierwszy test można zrobić bez wysyłania.
 4. Jeśli chcesz sprawdzić synchronizację, wpisz kod z Discorda z `/mobile pair`. Nowe parowanie zastępuje poprzednie połączenie tego samego konta na tym serwerze. Do prób użyj konta testowego. Po zatwierdzeniu wysyłki porównaj liczby z `/report resources`.
 

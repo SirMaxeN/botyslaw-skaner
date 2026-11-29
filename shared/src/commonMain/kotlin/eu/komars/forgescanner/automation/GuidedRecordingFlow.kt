@@ -27,6 +27,8 @@ class GuidedRecordingFlow {
     val gameScreenDetected: Boolean get() = previousScreen != GameScreenKind.UNKNOWN
     val gameScreenName: String get() = previousScreen.name.lowercase()
     private var visible = emptyList<RecordingCounter>()
+    var reviewRegions = emptyList<RecordingCounter>()
+        private set
     private var previous = emptyMap<String, RecordingValue>()
     private val accepted = linkedMapOf<String, RecordingValue>()
     private val manualReview = mutableSetOf<String>()
@@ -59,6 +61,8 @@ class GuidedRecordingFlow {
     private var inventory: RecordingInventory? = null
     private var inventoryScreen: GameScreenKind? = null
     private var inventoryScreenFrames = 0
+    private var inventoryScreenSince = 0L
+    private var inventoryReviewThisVisit = false
     private var outsideInventory = 0
     private val inventories = mutableListOf<RecordingValue>()
     private val inventoryReview = mutableSetOf<String>()
@@ -78,8 +82,9 @@ class GuidedRecordingFlow {
         else -> null
     }
     private val guidedInventory: RecordingInventory?
-        get() = inventory?.takeIf { it.kind == GameScreenKind.PETS || (resolved("mount_keys") && resolved("mount_cost")) }
-    val isInventorySettling: Boolean get() = guidedInventory?.isSettling == true
+        get() = inventory?.takeIf { it.kind == GameScreenKind.PETS || mountCountersResolved() }
+
+    private fun mountCountersResolved(): Boolean = resolved("mount_keys") && resolved("mount_cost")
 
     fun takeInventoryResults(): List<RecordingValue> = inventories.toList().also { inventories.clear() }
 
@@ -88,15 +93,15 @@ class GuidedRecordingFlow {
     fun finishInventory() {
         val value = inventory?.finish()
         if (value != null) {
-            inventoryReview.remove(value.key)
-            accepted[value.key] = value
-            inventories += value
+            saveInventoryValue(value)
         } else if (inventoryScreenFrames >= 2) {
             inventoryKey(inventoryScreen)?.takeIf { it !in accepted }?.let(inventoryReview::add)
         }
         inventory = null
         inventoryScreen = null
         inventoryScreenFrames = 0
+        inventoryScreenSince = 0
+        inventoryReviewThisVisit = false
         outsideInventory = 0
     }
 
@@ -115,11 +120,18 @@ class GuidedRecordingFlow {
             }
             val key = inventoryKey(kind)
             if (key != null && key !in accepted && (inventoryScreen == null || inventoryScreen == kind)) {
+                if (inventoryScreen == null) inventoryScreenSince = nowMillis
                 inventoryScreen = kind
                 inventoryScreenFrames++
-                if (inventory == null) inventory = RecordingInventory.begin(kind, detector, width, height, pixels)
+                if (inventory == null && !inventoryReviewThisVisit) {
+                    inventory = RecordingInventory.begin(kind, detector, width, height, pixels)
+                }
             }
             inventory?.takeIf { it.kind == kind }?.offer(width, height, pixels, nowMillis)
+            if (key != null && inventoryScreen == kind && !inventoryReviewThisVisit &&
+                (kind != GameScreenKind.MOUNTS || mountCountersResolved())) {
+                finishListIfReady(key, nowMillis)
+            }
         }
         reviewSkippedMountList()
         visible = fields[kind].orEmpty().mapNotNull { field ->
@@ -127,6 +139,22 @@ class GuidedRecordingFlow {
             else {
                 val region = detector.detect(field.step)?.region
                 region?.let { RecordingCounter(field.key, it) }
+            }
+        }
+        reviewRegions = buildList {
+            for (field in fields[kind].orEmpty()) {
+                if (!resolved(field.key) && visible.none { it.key == field.key }) {
+                    detector.reviewRegion(field.step)?.let { add(RecordingCounter(field.key, it)) }
+                }
+            }
+            val step = when (kind) {
+                GameScreenKind.MOUNTS -> AutoScanStep.MOUNT_LIST
+                GameScreenKind.PETS -> AutoScanStep.PET_LIST
+                else -> null
+            }
+            val listKey = inventoryKey(kind)
+            if (step != null && listKey != null) {
+                detector.reviewRegion(step)?.let { add(RecordingCounter(listKey, it)) }
             }
         }
         return visible
@@ -170,8 +198,30 @@ class GuidedRecordingFlow {
         return confirmed
     }
 
+    private fun saveInventoryValue(value: RecordingValue) {
+        inventoryReview.remove(value.key)
+        accepted[value.key] = value
+        inventories += value
+    }
+
+    private fun finishListIfReady(key: String, nowMillis: Long) {
+        if (inventory?.endVisible == true) {
+            val value = inventory?.finish()
+            if (value != null) {
+                saveInventoryValue(value)
+            } else {
+                inventoryReview.add(key)
+                inventoryReviewThisVisit = true
+            }
+            inventory = null
+        } else if (inventory == null && key !in accepted && nowMillis - inventoryScreenSince >= INVENTORY_LAYOUT_TIMEOUT_MILLIS) {
+            inventoryReview.add(key)
+            inventoryReviewThisVisit = true
+        }
+    }
+
     private fun reviewSkippedMountList() {
-        if (previousScreen == GameScreenKind.SKILLS && resolved("mount_keys") && resolved("mount_cost") &&
+        if (previousScreen == GameScreenKind.SKILLS && mountCountersResolved() &&
             resolved("skill_tickets") && resolved("skill_cost_x5") && "mounts" !in accepted &&
             inventory?.kind != GameScreenKind.MOUNTS) {
             inventoryReview.add("mounts")
@@ -180,20 +230,20 @@ class GuidedRecordingFlow {
 
     fun instruction(): String = guidedInventory?.instruction() ?: when {
         !resolved("hammers") -> "Otwórz ekran główny gry i pokaż licznik młotków."
-        !resolved("mount_keys") || !resolved("mount_cost") -> "Otwórz przyzywanie wierzchowców i pokaż klucze oraz koszt x1."
+        !mountCountersResolved() -> "Otwórz przyzywanie wierzchowców i pokaż klucze oraz koszt x1."
+        previousScreen == GameScreenKind.MOUNTS && "mounts" in accepted ->
+            "Koniec listy wierzchowców. Zamknij ją i otwórz umiejętności."
+        previousScreen == GameScreenKind.MOUNTS && inventoryReviewThisVisit ->
+            "Zamknij listę i otwórz umiejętności."
         !resolved("skill_tickets") || !resolved("skill_cost_x5") -> "Otwórz umiejętności i pokaż bilety oraz koszt x5."
         "mounts" !in accepted && "mounts" !in inventoryReview -> "Otwórz górę listy wierzchowców i powoli przewiń do końca."
-        "pets" !in accepted && "pets" !in inventoryReview -> if (previousScreen == GameScreenKind.PETS) {
-            "Szukam listy zwierzaków. Pokaż początek listy i zatrzymaj ekran na chwilę."
-        } else {
-            "Otwórz górę listy zwierzaków lub jajek i powoli przewiń do końca."
-        }
-        manualReview.isNotEmpty() || inventoryReview.isNotEmpty() -> "Skan zakończony. Możesz otworzyć Drzewo technologii. Zatrzymaj transmisję i uzupełnij brakujące pola w Wynikach."
-        else -> "Zasoby odczytane. Opcjonalnie otwórz Drzewo technologii, następnie zatrzymaj transmisję i sprawdź wynik."
+        "pets" !in accepted && "pets" !in inventoryReview -> "Otwórz górę listy zwierzaków lub jajek."
+        else -> "Możesz otworzyć Drzewo technologii. Potem zatrzymaj transmisję i wróć do Botysława."
     }
 
     private companion object {
         const val MAX_COUNTER_ATTEMPTS = 6
+        const val INVENTORY_LAYOUT_TIMEOUT_MILLIS = 8_000L
         val MOUNT_MULTIPLIER = Regex("[x×]\\s*1(?![0-9])", RegexOption.IGNORE_CASE)
         val SKILL_MULTIPLIER = Regex("[x×]\\s*5(?![0-9])", RegexOption.IGNORE_CASE)
         val REQUIRED_COUNTERS = setOf("hammers", "mount_keys", "mount_cost", "skill_tickets", "skill_cost_x5")

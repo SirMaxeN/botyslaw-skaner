@@ -28,6 +28,9 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var capture: ResourceCapture?
     @State private var resourceScreenCaptured = UIScreen.main.isCaptured
+    @State private var showResourceResults = false
+    @AppStorage("last-opened-resource-session") private var lastOpenedResourceSession = ""
+    @State private var reviewedFields: Set<String> = []
     @State private var entries: [String: String] = [:]
     @State private var pairedName = SyncClient.shared.pairedName
     @State private var pairingCode = ""
@@ -92,6 +95,7 @@ struct ContentView: View {
             switch phase {
             case .active:
                 DiagnosticEvents.app.record("scene.active")
+                resourceScreenCaptured = UIScreen.main.isCaptured
                 reloadCapture()
             case .inactive: DiagnosticEvents.app.record("scene.inactive")
             case .background: DiagnosticEvents.app.record("scene.background")
@@ -119,12 +123,12 @@ struct ContentView: View {
                 supportersPresentation = nil
             }
         }
-        .task(id: capture?.active == true && scenePhase == .active) {
-            guard capture?.active == true, scenePhase == .active else { return }
+        .task(id: (capture?.active == true || resourceScreenCaptured) && scenePhase == .active) {
+            guard scenePhase == .active, capture?.active == true || resourceScreenCaptured else { return }
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 guard !Task.isCancelled else { return }
-                if let latest = RecordingStore.load(), !latest.active {
+                if let latest = RecordingStore.load(), !latest.active, !resourceScreenCaptured {
                     reloadCapture()
                     return
                 }
@@ -213,15 +217,20 @@ struct ContentView: View {
                      : "Transmisja zakończona. Sprawdź odczyt w wynikach.")
                     .foregroundStyle(ScannerAppearance.muted)
             }
-            NavigationLink("Wyniki") { resourceResults }
+            Button("Wyniki") { showResourceResults = true }
                 .buttonStyle(ScannerButtonStyle())
             ScannerBackButton()
             SupportFooter()
         }
         .navigationTitle("Skaner zasobów")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(isPresented: $showResourceResults) { resourceResults }
+        .onChange(of: capture?.active == false ? capture?.sessionID : nil) { _ in
+            openCompletedResourceResults()
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in
             resourceScreenCaptured = UIScreen.main.isCaptured
+            reloadCapture()
         }
         .onAppear {
             resourceScreenCaptured = UIScreen.main.isCaptured
@@ -231,7 +240,16 @@ struct ContentView: View {
                 message = "Brak dostępu do danych skanera. Sprawdź konfigurację App Group."
             }
             reloadCapture()
+            openCompletedResourceResults()
         }
+    }
+
+    private func openCompletedResourceResults() {
+        guard let capture, !capture.active, let id = capture.sessionID?.uuidString,
+              id != lastOpenedResourceSession else { return }
+        lastOpenedResourceSession = id
+        showResourceResults = true
+        DiagnosticEvents.app.record("scan.results_opened_automatically")
     }
 
     private var resourceResults: some View {
@@ -253,24 +271,31 @@ struct ContentView: View {
             Text("Sprawdź każdą wartość, w tym liczebność obu list. Uzupełnij brakujące odczyty ręcznie. Pola dodatkowe mogą pozostać puste.")
                 .listRowBackground(ScannerAppearance.panel)
             ForEach(ResourceInput.fields) { field in
+                let empty = entries[field.id, default: ""].trimmingCharacters(in: .whitespaces).isEmpty
+                let estimatedList = (field.id == "mounts" || field.id == "pets") &&
+                    capture?.abbreviated.contains(field.id) == true
+                let needsReview = (!field.optional && empty) || (!reviewedFields.contains(field.id) &&
+                    (capture?.manualFields?.contains(field.id) == true || estimatedList))
                 VStack(alignment: .leading) {
-                    Text(field.title).font(.subheadline)
-                    if capture?.manualFields?.contains(field.id) == true {
-                        Text("Uzupełnij ręcznie przed wysłaniem.")
-                            .font(.caption)
-                            .foregroundStyle(ScannerAppearance.accent)
-                    }
+                    Text(field.title)
+                        .font(.subheadline)
+                        .foregroundStyle(needsReview ? ScannerAppearance.needsReview : ScannerAppearance.foreground)
                     if let data = capture?.reviewCrops?[field.id], let crop = UIImage(data: data) {
                         Image(uiImage: crop)
                             .resizable()
                             .scaledToFit()
-                            .frame(maxWidth: 320, maxHeight: 96, alignment: .leading)
+                            .frame(maxWidth: 320, maxHeight: (field.id == "mounts" || field.id == "pets") ? 220 : 96, alignment: .leading)
                             .accessibilityLabel("Wycinek z gry dla pola \(field.title)")
+                    } else if capture?.active == false {
+                        Text("Brak wycinka")
+                            .font(.caption)
+                            .foregroundStyle(ScannerAppearance.muted)
                     }
                     if let suggestion = capture?.suggestedValues?[field.id] {
                         Button("Użyj sugestii: \(suggestion)") {
                             DiagnosticEvents.app.record("tap.apply_counter_suggestion", field.id)
                             entries[field.id] = String(suggestion)
+                            reviewedFields.insert(field.id)
                             pendingUpload = nil
                             sent = false
                         }
@@ -279,11 +304,18 @@ struct ContentView: View {
                     }
                     TextField(field.optional ? "Opcjonalnie" : "Wpisz liczbę", text: Binding(
                         get: { entries[field.id, default: ""] },
-                        set: { entries[field.id] = $0; pendingUpload = nil; sent = false }
+                        set: {
+                            entries[field.id] = $0
+                            if Int64($0.trimmingCharacters(in: .whitespaces)) != nil { reviewedFields.insert(field.id) }
+                            pendingUpload = nil
+                            sent = false
+                        }
                     ))
                     .keyboardType(.numberPad)
+                    .foregroundStyle(needsReview ? ScannerAppearance.needsReview : ScannerAppearance.foreground)
                     .accessibilityLabel(field.title)
-                    if capture?.abbreviated.contains(field.id) == true {
+                    .accessibilityHint(needsReview ? "Sprawdź lub uzupełnij pole" : "")
+                    if capture?.abbreviated.contains(field.id) == true && !estimatedList {
                         Text(readingNote(for: field.id, capture: capture))
                             .font(.caption).foregroundStyle(.secondary)
                     }
@@ -338,9 +370,6 @@ struct ContentView: View {
     }
 
     private func readingNote(for field: String, capture: ResourceCapture?) -> String {
-        if field == "mounts" || field == "pets" {
-            return "Koniec listy nie został potwierdzony. Sprawdź wynik."
-        }
         if let source = capture?.abbreviatedSources?[field] {
             return "W grze: \(source)"
         }
@@ -357,6 +386,7 @@ struct ContentView: View {
         guard latest.updatedAt != capture?.updatedAt || latest.active != capture?.active else { return }
         DiagnosticEvents.app.record("scan.capture_loaded", latest.active ? "active" : "finished")
         capture = latest
+        reviewedFields.removeAll()
         entries = latest.values.mapValues { String($0) }
         pendingUpload = nil
         sent = false
@@ -446,17 +476,19 @@ private struct ScanNotificationGate<Content: View>: View {
 
     private struct NotificationRequirements {
         let authorization: UNAuthorizationStatus
-        let banners: Bool
+        let alertStyle: UNAlertStyle
+        let temporaryBanners: Bool
         let sound: Bool
 
         init(_ settings: UNNotificationSettings) {
             authorization = settings.authorizationStatus
-            banners = settings.alertSetting == .enabled && settings.alertStyle != .none
+            alertStyle = settings.alertStyle
+            temporaryBanners = settings.alertSetting == .enabled && settings.alertStyle == .banner
             sound = settings.soundSetting == .enabled
         }
 
         var authorized: Bool { authorization == .authorized }
-        var ready: Bool { authorized && banners && sound }
+        var ready: Bool { authorized && temporaryBanners && sound }
     }
 
     var body: some View {
@@ -490,10 +522,10 @@ private struct ScanNotificationGate<Content: View>: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Przygotuj powiadomienia do skanowania")
                 .font(.headline)
-            Text("Botysław podaje kolejne kroki podczas gry. Włącz wszystkie trzy opcje i wróć tutaj.")
+            Text("W ustawieniach Botysława włącz banery i wybierz Styl baneru → Tymczasowy. Gdy baner zasłania pole w grze, poczekaj, aż zniknie.")
                 .foregroundStyle(ScannerAppearance.muted)
             requirementRow("Zezwalaj na powiadomienia", enabled: requirements.authorized)
-            requirementRow("Banery", enabled: requirements.banners)
+            requirementRow("Banery tymczasowe", enabled: requirements.temporaryBanners)
             requirementRow("Dźwięki", enabled: requirements.sound)
             if requirements.authorization == .notDetermined {
                 Button("Zezwól na powiadomienia", action: requestPermission)
@@ -549,7 +581,7 @@ private struct ScanNotificationGate<Content: View>: View {
         requirements = current
         DiagnosticEvents.app.record(
             "notifications.requirements",
-            "authorization=\(current.authorization.rawValue), banners=\(current.banners), sound=\(current.sound)"
+            "authorization=\(current.authorization.rawValue), alertStyle=\(current.alertStyle.rawValue), temporaryBanners=\(current.temporaryBanners), sound=\(current.sound)"
         )
     }
 

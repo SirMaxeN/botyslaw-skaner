@@ -193,13 +193,22 @@ available.
 The Results screen can offer an unconfirmed numeric candidate, which must be
 explicitly selected or replaced before submitting the results.
 
-## Inventory guidance
+## Temporary notification banners
 
-Inventory instructions update independently of OCR. The broadcast logs list
-location, settling, scroll readiness, visible end, and manual review.
-After the skills step, an unresolved mount list is left for manual entry
-when its counters are already resolved. The player can revisit either list
-before stopping the broadcast to replace a manual field with a captured count.
+The notification gate requires the temporary banner style. Resource OCR waits
+five seconds after Botyslaw posts an instruction so its banner can clear.
+Inventory frames continue to be sampled during the wait.
+
+## Inventory guidance and resource review
+
+Each list gives one scrolling instruction: start at the top, scroll slowly,
+and hold the drag at the bottom. The session preserves a row-based estimate
+when the images contain enough evidence for one. List estimates and missing
+required values are marked in red in Results. Confirmed counts and counters
+retain their crops too. If geometry fails on a recognized tablet screen, a
+reference rectangle supplies a review-only crop. Captures are kept locally.
+Results automatically open on return to the scanner after a new recording
+finishes.
 
 ## First launch: Discord pairing
 

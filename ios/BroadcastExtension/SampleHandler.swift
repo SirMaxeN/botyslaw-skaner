@@ -23,6 +23,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var battleReader: RecordingBattleReader?
     private var battleResult: BattleCapture?
     private var reviewCrops: [String: Data] = [:]
+    private var nextListCrop: TimeInterval = 0
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         queue.sync {
@@ -40,13 +41,14 @@ final class SampleHandler: RPBroadcastSampleHandler {
             DiagnosticEvents.broadcast.record("broadcast.started", mode.rawValue)
             logger.info("ReplayKit broadcast started.")
             reviewCrops.removeAll()
+            nextListCrop = 0
             if mode != .resources {
                 Notifier.shared.prompt("Przejdź do Forge Master i otwórz profil wybranej postaci.")
                 return
             }
-            capture = ResourceCapture(instruction: "Przejdź do Forge Master i otwórz ekran główny gry.")
+            capture = ResourceCapture(sessionID: UUID(), instruction: "Przejdź do Forge Master i otwórz ekran główny gry.")
             persist()
-            Notifier.shared.prompt(capture.instruction)
+            promptResource(capture.instruction)
         }
     }
 
@@ -141,9 +143,25 @@ final class SampleHandler: RPBroadcastSampleHandler {
             capture.instruction = "Wykryto Forge Master. Zaczekaj, sprawdzam ekran."
             capture.updatedAt = Date()
             persist()
-            Notifier.shared.prompt(capture.instruction)
-            nextOcr = now + 0.8
+            promptResource(capture.instruction)
             return
+        }
+        for review in flow.reviewRegions {
+            let isList = review.key == "mounts" || review.key == "pets"
+            if isList {
+                guard reviewCrops[review.key] == nil ||
+                    (capture.values[review.key] == nil && now >= nextListCrop) ||
+                    inventories.contains(where: { $0.key == review.key })
+                else { continue }
+            } else {
+                guard now >= nextOcr, reviewCrops[review.key] == nil else { continue }
+            }
+            let region = normalizedRegion(review.region, width: width, height: height)
+            if let crop = counterImage(from: image, region: region, enlarge: false),
+               let data = Self.reviewCrop(from: crop) {
+                reviewCrops[review.key] = data
+                if isList { nextListCrop = now + 0.75 }
+            }
         }
         guard now >= nextOcr, !proposals.isEmpty || flow.hasPendingRequiredCounters() else {
             apply(inventories, flow: flow)
@@ -151,11 +169,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         }
         nextOcr = now + 0.5
         let regions = Dictionary(uniqueKeysWithValues: proposals.map { counter in
-            let box = counter.region
-            return (counter.key, CGRect(x: CGFloat(box.left) / CGFloat(width),
-                                        y: 1 - CGFloat(box.bottom) / CGFloat(height),
-                                        width: CGFloat(box.right - box.left) / CGFloat(width),
-                                        height: CGFloat(box.bottom - box.top) / CGFloat(height)))
+            (counter.key, normalizedRegion(counter.region, width: width, height: height))
         }.filter { $0.1.width > 0 && $0.1.height > 0 && CGRect(x: 0, y: 0, width: 1, height: 1).contains($0.1) })
         let traceOcr = now >= nextOcrSummary
         if traceOcr {
@@ -199,12 +213,10 @@ final class SampleHandler: RPBroadcastSampleHandler {
         }
         let confirmed = inventories + flow.observe(textByCounter: readings)
         let deferred = deferUnreadCounters(flow: flow, detectedRegions: Set(regions.keys))
-        apply(confirmed, flow: flow, notify: !deferred)
+        apply(confirmed, flow: flow)
         if deferred {
-            capture.reviewCrops = reviewCrops
             capture.updatedAt = Date()
             persist()
-            Notifier.shared.prompt("Niepewne pola uzupełnisz w Wynikach. \(capture.instruction)")
         }
     }
 
@@ -226,6 +238,12 @@ final class SampleHandler: RPBroadcastSampleHandler {
             deferred = true
         }
         return deferred
+    }
+
+    private func normalizedRegion(_ box: PixelRegion, width: Int, height: Int) -> CGRect {
+        CGRect(x: CGFloat(box.left) / CGFloat(width), y: 1 - CGFloat(box.bottom) / CGFloat(height),
+               width: CGFloat(box.right - box.left) / CGFloat(width),
+               height: CGFloat(box.bottom - box.top) / CGFloat(height))
     }
 
     private func counterImage(from image: CIImage, region: CGRect, enlarge: Bool) -> CGImage? {
@@ -298,7 +316,6 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 capture.abbreviated.insert(reading.key)
             } else {
                 capture.abbreviated.remove(reading.key)
-                reviewCrops.removeValue(forKey: reading.key)
             }
             if let source = reading.abbreviatedSource {
                 var sources = capture.abbreviatedSources ?? [:]
@@ -313,10 +330,17 @@ final class SampleHandler: RPBroadcastSampleHandler {
         capture.updatedAt = Date()
         persist()
         if changed { DiagnosticEvents.broadcast.record("scan.instruction_changed", flow.gameScreenName) }
-        if notify && changed && !flow.isInventorySettling { Notifier.shared.prompt(instruction) }
+        if notify && changed { promptResource(instruction) }
+    }
+
+    private func promptResource(_ instruction: String) {
+        // ReplayKit can include transient banners in the next frames.
+        nextOcr = max(nextOcr, ProcessInfo.processInfo.systemUptime + 5)
+        Notifier.shared.prompt(instruction)
     }
 
     private func persist() {
+        capture.reviewCrops = reviewCrops
         do { try RecordingStore.save(capture) }
         catch {
             logger.error("Nie udało się zapisać wyniku w App Group.")

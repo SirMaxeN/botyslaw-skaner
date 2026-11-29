@@ -128,6 +128,45 @@ class GameUiGeometryDetector(private val width: Int, private val height: Int, pr
             if(numeric) box else null)
     }
 
+    /** Approximate crops are shown for review only and never sent to OCR. */
+    fun reviewRegion(step: AutoScanStep): PixelRegion? {
+        detect(step)?.let { return it.region }
+        if (!compactTabletLayout) return null
+        // These bounds are relative to the reference portrait tablet layout.
+        val bounds = when (screenKind()) {
+            GameScreenKind.HOME -> when (step) {
+                AutoScanStep.HAMMERS -> PixelRegion(148, 390, 206, 410)
+                AutoScanStep.COINS -> PixelRegion(247, 7, 302, 29)
+                AutoScanStep.GEMS -> PixelRegion(301, 7, 354, 29)
+                else -> null
+            }
+            GameScreenKind.MOUNTS -> when (step) {
+                AutoScanStep.MOUNT_KEYS -> PixelRegion(148, 110, 210, 138)
+                AutoScanStep.MOUNT_COST -> PixelRegion(140, 315, 220, 356)
+                AutoScanStep.MOUNT_LIST -> PixelRegion(80, 137, 280, 313)
+                else -> null
+            }
+            GameScreenKind.SKILLS -> when (step) {
+                AutoScanStep.SKILL_TICKETS -> PixelRegion(2, 7, 58, 31)
+                AutoScanStep.SKILL_COST -> PixelRegion(140, 350, 220, 391)
+                else -> null
+            }
+            GameScreenKind.PETS -> when (step) {
+                AutoScanStep.SHELLS -> PixelRegion(2, 7, 58, 31)
+                AutoScanStep.PET_LIST -> PixelRegion(75, 31, 285, 225)
+                else -> null
+            }
+            GameScreenKind.TECHNOLOGY -> when (step) {
+                AutoScanStep.RED_VIALS -> PixelRegion(4, 6, 58, 27)
+                AutoScanStep.GREEN_VIALS -> PixelRegion(4, 29, 58, 50)
+                else -> null
+            }
+            else -> null
+        } ?: return null
+        return PixelRegion(bounds.left * width / 360, bounds.top * height / 480,
+            bounds.right * width / 360, bounds.bottom * height / 480)
+    }
+
     private fun tabletTopBar(index: Int): PixelRegion? {
         val bars = grays.filter { part ->
             part.box.left < width * .08 && part.box.right <= width * .19 &&

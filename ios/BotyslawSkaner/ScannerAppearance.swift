@@ -6,6 +6,7 @@ enum ScannerAppearance {
     static let muted = color(158, 176, 200)
     static let border = color(43, 58, 80)
     static let primary = color(26, 107, 92)
+    static let needsReview = color(255, 122, 133)
     static let supporterBorders = [
         color(255, 207, 102), color(103, 216, 244), color(132, 175, 255), color(189, 160, 255),
         color(92, 225, 189), color(255, 145, 166), color(255, 170, 103), color(150, 157, 255),

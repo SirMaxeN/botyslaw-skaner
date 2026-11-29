@@ -21,7 +21,7 @@ class GuidedRecordingFlowTest {
         assertTrue(inventory.isSettling)
         inventory.offer(40, 48, before, 1010)
         assertFalse(inventory.isSettling)
-        assertTrue(inventory.instruction().contains("wspólny rząd"))
+        assertTrue(inventory.instruction().contains("przytrzymaj"))
 
         inventory.offer(40, 48, after, 1080)
         assertTrue(inventory.isSettling)
@@ -73,6 +73,11 @@ class GuidedRecordingFlowTest {
         deferred.forEach { assertEquals(null, flow.deferCounter(it)) }
         assertFalse(flow.hasPendingRequiredCounters())
         assertTrue(flow.instruction().contains("umiejętności"))
+        flow.regions(width, height, pixels, 100)
+        flow.regions(width, height, pixels, 8100)
+        assertEquals(listOf("mounts"), flow.inventoryFieldsForManualReview())
+        assertTrue(flow.instruction().contains("Zamknij listę i otwórz umiejętności"))
+        assertTrue(flow.takeInventoryResults().isEmpty())
     }
 
     @Test fun deferringHammersMovesToMountsWithoutConfirmingAValue() {
@@ -151,20 +156,32 @@ class GuidedRecordingFlowTest {
         val mountText = mapOf("mount_keys" to "283", "mount_cost" to "Przyzwij x1\n49")
         assertTrue(flow.observe(mountText).isEmpty())
         assertEquals(mapOf("mount_keys" to 283L, "mount_cost" to 49L), flow.observe(mountText).associate { it.key to it.value })
-        assertTrue(flow.instruction().contains("koniec listy"))
+        assertTrue(flow.instruction().contains("przytrzymaj"))
+        val (mountWidth, mountHeight, mountPixels) = loadTabletScreenshot(File(directory, "IMG_0331.PNG").path)
+        flow.regions(mountWidth, mountHeight, mountPixels, nextFrameMillis)
+        nextFrameMillis += 75
+        assertEquals(listOf(RecordingValue("mounts", 0, false)), flow.takeInventoryResults())
+        assertTrue(flow.instruction().contains("Zamknij ją i otwórz umiejętności"))
 
         visit("IMG_0332.PNG", "skills", mapOf(
             "skill_tickets" to PixelRegion(28, 14, 50, 21),
             "skill_cost_x5" to PixelRegion(177, 372, 197, 382)
         ))
-        assertEquals(listOf(RecordingValue("mounts", 0, false)), flow.takeInventoryResults())
+        assertTrue(flow.takeInventoryResults().isEmpty())
         assertFalse(flow.isCounterReadingUsable("skill_cost_x5", "Przyzwij x1\n38"))
+        val (skillWidth, skillHeight, skillPixels) = loadTabletScreenshot(File(directory, "IMG_0332.PNG").path)
+        val obscured = skillPixels.copyOf()
+        for (y in 0 until 32) for (x in 0 until 64) obscured[y * skillWidth + x] = 0xffffff
+        val reviewFlow = GuidedRecordingFlow()
+        assertTrue(reviewFlow.regions(skillWidth, skillHeight, obscured).none { it.key == "skill_tickets" })
+        assertTrue(reviewFlow.reviewRegions.any { it.key == "skill_tickets" && it.region.right >= 50 })
+
         val skillText = mapOf("skill_tickets" to "5.07k", "skill_cost_x5" to "Przyzwij x5\n188")
         assertTrue(flow.observe(skillText).isEmpty())
         assertEquals(mapOf("skill_tickets" to 5070L, "skill_cost_x5" to 188L), flow.observe(skillText).associate { it.key to it.value })
 
         visit("IMG_0333.PNG", "pets", mapOf("shells" to PixelRegion(27, 14, 50, 21)))
-        assertTrue(flow.instruction().contains("wspólny rząd"))
+        assertTrue(flow.instruction().contains("przytrzymaj"))
 
         visit("IMG_0334.PNG", "technology", mapOf(
             "red_vials" to PixelRegion(28, 14, 50, 21),
@@ -196,6 +213,7 @@ class GuidedRecordingFlowTest {
         flow.regions(width, height, pixels, 100)
         flow.regions(width, height, pixels, 180)
         assertEquals("pets:locating_list", flow.inventoryStatus)
+        assertTrue(flow.reviewRegions.any { it.key == "pets" })
         val next = loadTabletScreenshot(File(directory, "IMG_0334.PNG").path).third
         flow.regions(width, height, next, 260)
         flow.regions(width, height, next, 340)

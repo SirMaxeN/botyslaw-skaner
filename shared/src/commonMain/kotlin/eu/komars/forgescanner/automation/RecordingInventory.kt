@@ -3,17 +3,18 @@ package eu.komars.forgescanner.automation
 import eu.komars.forgescanner.model.*
 import kotlin.math.roundToInt
 
-/** Player opens the top of the list, scrolls slowly, and signals its end by leaving the screen. */
+/** Tracks the list from the top and uses the held final rows to refine the estimate. */
 internal class RecordingInventory(
     val kind: GameScreenKind, val key: String, private val baseCount: Int,
     private val width: Int, private val height: Int, private val region: PixelRegion, private val rowHeight: Int
 ) {
-    private val session = ScrollAnalysisSession(5, rowHeight)
+    private val session = ScrollAnalysisSession(5, rowHeight, allowEstimation = true)
     private val end = InventoryEndDetector()
     private val matcher = ScrollSequenceAnalyzer()
     private var settledReference: GrayScrollFrame? = null
     private var stillSinceMillis = 0L
-    private var endVisible = false
+    var endVisible = false
+        private set
     var isSettling = true
         private set
 
@@ -23,10 +24,9 @@ internal class RecordingInventory(
         else -> "ready_to_scroll"
     }
 
-    fun instruction(): String = when {
-        endVisible -> "Wykryto koniec listy. Zamknij ją, żeby zapisać wynik."
-        isSettling -> "Zatrzymaj listę na chwilę, aż Botysław da sygnał."
-        else -> "Przewiń powoli o 3–4 rzędy. Zostaw co najmniej jeden wspólny rząd i zatrzymaj listę."
+    fun instruction(): String {
+        val name = if (kind == GameScreenKind.MOUNTS) "Wierzchowce" else "Zwierzaki"
+        return "$name. Zacznij przewijać powoli od góry. Na końcu przeciągnij listę jeszcze kawałek i przytrzymaj."
     }
 
     fun offer(w: Int, h: Int, pixels: IntArray, nowMillis: Long) {
@@ -47,8 +47,10 @@ internal class RecordingInventory(
 
     fun finish(): RecordingValue? {
         val result = session.finish()
-        if (result.failureFrame != null || result.uncertainFrames > 0 || result.count < baseCount) return null
-        return RecordingValue(key, result.count - baseCount, !endVisible)
+        val estimate = result.approximate || result.failureFrame != null || !endVisible
+        val count = result.count - baseCount
+        if (count < 0 || (count == 0L && estimate)) return null
+        return RecordingValue(key, count, estimate)
     }
 
     companion object {
