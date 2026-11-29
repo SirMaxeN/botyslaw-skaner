@@ -82,6 +82,36 @@ final class SyncClient {
         }
     }
 
+    func canUploadPetClip() async -> Bool {
+        guard let credential = try? JSONDecoder().decode(Credential.self, from: credentialData()) else { return false }
+        var request = URLRequest(url: base.appendingPathComponent("pets-clip"), timeoutInterval: 8)
+        request.setValue("Bearer \(credential.token)", forHTTPHeaderField: "Authorization")
+        guard let (_, response) = try? await URLSession.shared.data(for: request) else { return false }
+        return (response as? HTTPURLResponse)?.statusCode == 200
+    }
+
+    func uploadPetClip(session: UUID, clip: InventoryClip) async throws {
+        let credential = try JSONDecoder().decode(Credential.self, from: credentialData())
+        let file = try RecordingStore.inventoryClipURL(session: session, key: "pets")
+        let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard size > 0 else { throw CocoaError(.fileReadNoSuchFile) }
+        var request = URLRequest(url: base.appendingPathComponent("pets-clip"), timeoutInterval: 120)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(credential.token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.setValue(String(size), forHTTPHeaderField: "Content-Length")
+        request.setValue(session.uuidString, forHTTPHeaderField: "X-Botyslaw-Session")
+        request.setValue(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0", forHTTPHeaderField: "X-Botyslaw-Build")
+        request.setValue(String(clip.width), forHTTPHeaderField: "X-Botyslaw-Width")
+        request.setValue(String(clip.height), forHTTPHeaderField: "X-Botyslaw-Height")
+        request.setValue(String(clip.pitch), forHTTPHeaderField: "X-Botyslaw-Pitch")
+        let (data, response) = try await URLSession.shared.upload(for: request, fromFile: file)
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              (try? JSONDecoder().decode(LogUploadResponse.self, from: data))?.status == "saved" else {
+            throw SyncError.server("Nie udało się wysłać nagrania. Spróbuj ponownie.")
+        }
+    }
+
     func supporters() async -> Supporters? {
         var request = URLRequest(url: base.appendingPathComponent("supporters"), timeoutInterval: 6)
         request.cachePolicy = .reloadIgnoringLocalCacheData

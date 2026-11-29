@@ -18,5 +18,7 @@ class RecordingInventoryReplay(clip: RecordingInventoryClip) {
 
     fun finish(): RecordingValue? = inventory.finish()
 
+    val suggestion: Long? get() = inventory.suggestion()
+
     val diagnostic: String? get() = inventory.diagnostic
 }

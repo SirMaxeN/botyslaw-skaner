@@ -35,7 +35,7 @@ class GuidedRecordingFlow(private val deferInventoryCounting: Boolean = false) {
     private val deferredOnScreen = mutableSetOf<String>()
     private val accepted = linkedMapOf<String, RecordingValue>()
     private val manualReview = mutableSetOf<String>()
-    private val suggestions = mutableMapOf<String, RecordingValue>()
+    private val suggestions = mutableMapOf<String, MutableMap<RecordingValue, Int>>()
     private val counterAttempts = mutableMapOf<String, Int>()
 
     fun canDeferCounter(key: String): Boolean =
@@ -57,8 +57,12 @@ class GuidedRecordingFlow(private val deferInventoryCounting: Boolean = false) {
         deferredOnScreen.add(key)
         if (key in REQUIRED_COUNTERS) manualReview.add(key)
         reviewSkippedMountList()
-        return suggestions.remove(key)
+        return counterSuggestions(key).firstOrNull()
     }
+
+    fun counterSuggestions(key: String): List<RecordingValue> =
+        suggestions[key].orEmpty().entries.sortedByDescending { it.value }
+            .map { it.key }.distinctBy { it.value }.take(3)
 
     private fun resolved(key: String): Boolean = key in accepted || key in manualReview
 
@@ -231,7 +235,10 @@ class GuidedRecordingFlow(private val deferInventoryCounting: Boolean = false) {
         val values = visible.mapNotNull { counter ->
             textByCounter[counter.key]?.let { parseCounter(counter.key, it) }
         }.associateBy { it.key }
-        values.values.filter { canDeferCounter(it.key) }.forEach { suggestions[it.key] = it }
+        values.values.filter { canDeferCounter(it.key) }.forEach { reading ->
+            val votes = suggestions.getOrPut(reading.key) { linkedMapOf() }
+            votes[reading] = (votes[reading] ?: 0) + 1
+        }
         consecutiveMatches.keys.retainAll(values.keys)
         val confirmed = values.values.filter { reading ->
             val prior = previous[reading.key]
@@ -306,7 +313,7 @@ class GuidedRecordingFlow(private val deferInventoryCounting: Boolean = false) {
 
     private companion object {
         const val MAX_COUNTER_ATTEMPTS = 10
-        val STRICT_COUNTERS = setOf("coins", "gems", "skill_tickets")
+        val STRICT_COUNTERS = setOf("coins", "gems", "skill_tickets", "mount_keys")
         val TECHNOLOGY_COUNTERS = setOf("red_vials", "green_vials")
         const val INVENTORY_LAYOUT_TIMEOUT_MILLIS = 8_000L
         val MOUNT_MULTIPLIER = Regex("[x×]\\s*1(?![0-9])", RegexOption.IGNORE_CASE)

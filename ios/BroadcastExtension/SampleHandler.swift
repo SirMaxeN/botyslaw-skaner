@@ -43,7 +43,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             ocrPass = 0
             currentScreen = nil
             nextScreenCheck = 0
-            costDigits = CostDigitMemory()
+            costDigits = mode == .resources ? CostDigitMemory() : nil
             flow = nil
             battleReader = nil
             gameDetectionAnnounced = false
@@ -82,7 +82,10 @@ final class SampleHandler: RPBroadcastSampleHandler {
             }
             let now = ProcessInfo.processInfo.systemUptime
             guard now >= nextFrame else { return }
-            nextFrame = now + (mode == .resources ? 0.023 : 0.7)
+            let recordingInventory = flow?.inventorySamplingRegion() != nil
+            if ocrToken != nil && !recordingInventory { return }
+            let analysisInterval = mode == .resources ? 0.35 : 0.7
+            nextFrame = now + (recordingInventory ? 0.023 : analysisInterval)
             autoreleasepool { analyze(pixels, orientation: orientation, now: now,
                                         frameMillis: Int64((presentationTime.isFinite ? presentationTime : now) * 1000)) }
         }
@@ -228,9 +231,16 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 autoreleasepool {
                     if traceOcr { DiagnosticEvents.broadcast.record("scan.ocr_request_begin", item.key) }
                     do {
-                        let isCost = item.key == "mount_cost" || item.key == "skill_cost_x5"
-                        let shape = isCost ? digitMemory?.recognize(item.crop, key: item.key) : nil
-                        let text = try shape ?? VisionOcr.recognizeCounterInBroadcast(item.crop)
+                        let usesTemplates = item.key == "hammers" || item.key == "mount_keys" || item.key == "mount_cost" || item.key == "skill_cost_x5"
+                        let shape = usesTemplates ? digitMemory?.recognize(item.crop, key: item.key) : nil
+                        let text: String?
+                        if item.key == "hammers" {
+                            // Keep Apple's recognizer out of the hammer step; the normal retry path preserves the crop.
+                            text = shape
+                        } else {
+                            let digits = item.key == "mount_keys" ? Self.mountKeyDigits(item.crop) : item.crop
+                            text = try shape ?? digits.flatMap { try VisionOcr.recognizeCounterInBroadcast($0) }
+                        }
                         if traceOcr {
                             DiagnosticEvents.broadcast.record("scan.ocr_request_finished", item.key)
                             DiagnosticEvents.broadcast.record(text == nil ? "scan.ocr_empty" : "scan.ocr_text_found", item.key)
@@ -329,10 +339,11 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 fields.insert(key)
                 capture.manualFields = fields
             }
-            if let suggestion = flow.deferCounter(key: key), flow.requiresManualEntry(key: key) {
-                var suggestions = capture.suggestedValues ?? [:]
-                suggestions[key] = suggestion.value
-                capture.suggestedValues = suggestions
+            _ = flow.deferCounter(key: key)
+            if flow.requiresManualEntry(key: key) {
+                var suggestions = capture.counterSuggestions ?? [:]
+                suggestions[key] = flow.counterSuggestions(key: key).map(\.value)
+                capture.counterSuggestions = suggestions
             }
             if !detectedRegions.contains(key) {
                 DiagnosticEvents.broadcast.record("scan.counter_region_missing", key)
@@ -361,6 +372,12 @@ final class SampleHandler: RPBroadcastSampleHandler {
             .transformed(by: CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
             .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         return imageContext.createCGImage(crop, from: crop.extent.integral)
+    }
+
+    private static func mountKeyDigits(_ image: CGImage) -> CGImage? {
+        let width = CGFloat(image.width), height = CGFloat(image.height)
+        let digits = CGRect(x: width * 0.34, y: height * 0.27, width: width * 0.57, height: height * 0.51)
+        return image.cropping(to: digits.integral)
     }
 
     private static func reviewCrop(from crop: CGImage) -> Data? {
@@ -416,6 +433,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         for reading in confirmed {
             capture.manualFields?.remove(reading.key)
             capture.suggestedValues?.removeValue(forKey: reading.key)
+            capture.counterSuggestions?.removeValue(forKey: reading.key)
             capture.values[reading.key] = reading.value
             if reading.abbreviated {
                 capture.abbreviated.insert(reading.key)

@@ -64,6 +64,9 @@ internal class RecordingInventory(
         isSettling = !endVisible && (endStatus == InventoryEndDetector.Status.CHECKING || nowMillis - stillSinceMillis < 900)
     }
 
+    fun suggestion(): Long? =
+        dense?.candidate()?.takeIf { endVisible }?.minus(baseCount)?.takeIf { it >= 0 }
+
     fun finish(): RecordingValue? {
         dense?.estimate()?.let { count ->
             diagnostic = "$key:${dense.diagnostic},end=$endVisible"

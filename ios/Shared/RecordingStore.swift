@@ -8,7 +8,10 @@ struct ResourceCapture: Codable {
     var reviewCrops: [String: Data]? = nil
     var manualFields: Set<String>? = nil
     var suggestedValues: [String: Int64]? = nil
+    var counterSuggestions: [String: [Int64]]? = nil
     var inventoryClips: [String: InventoryClip]? = nil
+    var diagnosticPetClip: InventoryClip? = nil
+    var checkedCounterCrops: Bool? = nil
     var instruction: String
     var active = true
     var updatedAt = Date()
@@ -49,11 +52,9 @@ enum RecordingStore {
         }
     }
 
-    static func removeInventoryClips(for session: UUID) {
-        for key in ["mounts", "pets"] {
-            if let url = try? inventoryClipURL(session: session, key: key) {
-                try? FileManager.default.removeItem(at: url)
-            }
+    static func removeInventoryClip(session: UUID, key: String) {
+        if let url = try? inventoryClipURL(session: session, key: key) {
+            try? FileManager.default.removeItem(at: url)
         }
     }
 

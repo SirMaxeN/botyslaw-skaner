@@ -30,6 +30,11 @@ struct ContentView: View {
     @State private var resourceScreenCaptured = UIScreen.main.isCaptured
     @State private var showResourceResults = false
     @State private var analyzingInventorySession: UUID?
+    @State private var petClipEnabled = false
+    @State private var petClipUploading = false
+    @State private var uploadedPetClipSession: UUID?
+    @State private var confirmPetClipUpload = false
+    @State private var interruptedInventorySession: UUID?
     @AppStorage("last-opened-resource-session") private var lastOpenedResourceSession = ""
     @State private var reviewedFields: Set<String> = []
     @State private var entries: [String: String] = [:]
@@ -126,12 +131,22 @@ struct ContentView: View {
         }
         .task(id: (capture?.active == true || resourceScreenCaptured) && scenePhase == .active) {
             guard scenePhase == .active, capture?.active == true || resourceScreenCaptured else { return }
+            var inactiveChecks = 0
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 guard !Task.isCancelled else { return }
-                if let latest = RecordingStore.load(), !latest.active, !resourceScreenCaptured {
+                guard let latest = RecordingStore.load(), !UIScreen.main.isCaptured else {
+                    inactiveChecks = 0
+                    continue
+                }
+                if !latest.active {
                     reloadCapture()
                     return
+                }
+                inactiveChecks += 1
+                if inactiveChecks >= 4, let id = latest.sessionID, interruptedInventorySession != id {
+                    interruptedInventorySession = id
+                    DiagnosticEvents.app.record("scan.broadcast_interrupted")
                 }
             }
         }
@@ -211,16 +226,20 @@ struct ContentView: View {
             Text("Odczyt ekranu gry").font(.headline)
             Text("Otwórz Forge Master w pionie. Pokaż ekran główny, następnie wierzchowce, umiejętności i zwierzaki. Przewijaj powoli z nakładającymi się rzędami. Drzewo technologii służy do odczytu fiolek.")
                 .foregroundStyle(ScannerAppearance.muted)
-            BroadcastControls().disabled(analyzingInventorySession != nil)
+            BroadcastControls().disabled(analyzingInventorySession != nil || petClipUploading)
             if analyzingInventorySession != nil {
-                ProgressView("Liczenie zwierzaków i wierzchowców…")
+                ProgressView("Przetwarzanie wyników…")
                     .tint(ScannerAppearance.accent)
                     .foregroundStyle(ScannerAppearance.muted)
             } else if let capture {
-                Text(capture.active
-                     ? (resourceScreenCaptured ? capture.instruction : "Poprzednia transmisja jest nieaktywna. Rozpocznij nową, aby ponowić odczyt.")
-                     : "Transmisja zakończona. Sprawdź odczyt w wynikach.")
-                    .foregroundStyle(ScannerAppearance.muted)
+                if capture.active && !resourceScreenCaptured &&
+                    capture.sessionID != nil && capture.sessionID == interruptedInventorySession {
+                    Label("Transmisja została przerwana. Rozpocznij ją ponownie.", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.red)
+                } else if !capture.active || resourceScreenCaptured {
+                    Text(capture.active ? capture.instruction : "Transmisja zakończona. Sprawdź odczyt w wynikach.")
+                        .foregroundStyle(ScannerAppearance.muted)
+                }
             }
             Button("Wyniki") { showResourceResults = true }
                 .buttonStyle(ScannerButtonStyle())
@@ -263,7 +282,30 @@ struct ContentView: View {
             Button("Odśwież odczyt") { DiagnosticEvents.app.record("tap.refresh_resources"); reloadCapture() }
                 .buttonStyle(ScannerButtonStyle())
                 .listRowBackground(ScannerAppearance.background)
+            if petClipEnabled, let session = capture?.sessionID, capture?.diagnosticPetClip != nil,
+               uploadedPetClipSession != session,
+               let file = try? RecordingStore.inventoryClipURL(session: session, key: "pets"),
+               FileManager.default.fileExists(atPath: file.path) {
+                Button(petClipUploading ? "Wysyłanie nagrania…" : "Wyślij nagranie listy zwierzaków") {
+                    confirmPetClipUpload = true
+                }
+                .buttonStyle(ScannerButtonStyle())
+                .disabled(petClipUploading)
+                .listRowBackground(ScannerAppearance.background)
+            }
             resourceSummary
+        }
+        .task(id: capture?.diagnosticPetClip != nil ? capture?.sessionID : nil) {
+            petClipEnabled = false
+            if capture?.diagnosticPetClip != nil {
+                petClipEnabled = await SyncClient.shared.canUploadPetClip()
+            }
+        }
+        .confirmationDialog("Wysłać nagranie testowe?", isPresented: $confirmPetClipUpload, titleVisibility: .visible) {
+            Button("Wyślij", action: uploadPetClip)
+            Button("Anuluj", role: .cancel) {}
+        } message: {
+            Text("Wycinek obszaru listy zwierzaków trafi na prywatny serwer diagnostyczny i zastąpi poprzednie nagranie. Powiadomienia widoczne nad listą mogą znaleźć się w wycinku.")
         }
         .scannerListStyle()
         .onAppear { DiagnosticEvents.app.record("screen.resource_results") }
@@ -297,7 +339,7 @@ struct ContentView: View {
                             .font(.caption)
                             .foregroundStyle(ScannerAppearance.muted)
                     }
-                    if let suggestion = capture?.suggestedValues?[field.id] {
+                    ForEach(suggestions(for: field.id), id: \.self) { suggestion in
                         Button("Użyj sugestii: \(suggestion)") {
                             DiagnosticEvents.app.record("tap.apply_counter_suggestion", field.id)
                             entries[field.id] = String(suggestion)
@@ -375,6 +417,11 @@ struct ContentView: View {
         }
     }
 
+    private func suggestions(for field: String) -> [Int64] {
+        if let choices = capture?.counterSuggestions?[field] { return choices }
+        return capture?.suggestedValues?[field].map { [$0] } ?? []
+    }
+
     private func readingNote(for field: String, capture: ResourceCapture?) -> String {
         if let source = capture?.abbreviatedSources?[field] {
             return "W grze: \(source)"
@@ -384,8 +431,10 @@ struct ContentView: View {
 
     private func reloadCapture() {
         guard let latest = RecordingStore.load() else { return }
-        if !latest.active, let id = latest.sessionID, let clips = latest.inventoryClips, !clips.isEmpty {
-            analyzeInventory(latest, session: id, clips: clips)
+        if !latest.active, let id = latest.sessionID,
+           !(latest.inventoryClips ?? [:]).isEmpty ||
+           (latest.checkedCounterCrops != true && !(latest.reviewCrops ?? [:]).isEmpty) {
+            analyzeInventory(latest, session: id, clips: latest.inventoryClips ?? [:])
             return
         }
         guard latest.updatedAt != capture?.updatedAt || latest.active != capture?.active else { return }
@@ -401,10 +450,16 @@ struct ContentView: View {
                 var result = latest
                 for (key, clip) in clips {
                     do {
-                        if let reading = try clip.replay(session: session, key: key) {
+                        let outcome = try clip.replay(session: session, key: key)
+                        if let reading = outcome.reading {
                             result.values[key] = reading.value
                             if reading.abbreviated { result.abbreviated.insert(key) }
                             continue
+                        }
+                        if let suggestion = outcome.suggestion {
+                            var choices = result.counterSuggestions ?? [:]
+                            choices[key] = [suggestion]
+                            result.counterSuggestions = choices
                         }
                     } catch {
                         DiagnosticEvents.app.record("scan.inventory_replay_failed", key)
@@ -413,6 +468,19 @@ struct ContentView: View {
                     fields.insert(key)
                     result.manualFields = fields
                 }
+                let digitMemory = CostDigitMemory()
+                for key in ["hammers", "mount_keys", "mount_cost", "skill_cost_x5"] where result.values[key] == nil {
+                    guard let crop = result.reviewCrops?[key],
+                          let image = UIImage(data: crop)?.cgImage,
+                          let reading = digitMemory.recognize(image, key: key),
+                          let value = Int64(reading.split(separator: "\n").last ?? "") else { continue }
+                    var choices = result.counterSuggestions ?? [:]
+                    let existing = choices[key] ?? (result.suggestedValues?[key].map { [$0] } ?? [])
+                    choices[key] = Array(([value] + existing.filter { $0 != value }).prefix(3))
+                    result.counterSuggestions = choices
+                }
+                result.checkedCounterCrops = true
+                result.diagnosticPetClip = clips["pets"] ?? latest.diagnosticPetClip
                 result.inventoryClips = nil
                 return result
             }.value
@@ -420,11 +488,29 @@ struct ContentView: View {
             guard let current = RecordingStore.load(), current.sessionID == session, !current.active else { return }
             do {
                 try RecordingStore.save(completed)
-                RecordingStore.removeInventoryClips(for: session)
+                RecordingStore.removeInventoryClip(session: session, key: "mounts")
             } catch {
                 DiagnosticEvents.app.record("scan.inventory_result_save_failed")
             }
             acceptCapture(completed)
+        }
+    }
+
+    private func uploadPetClip() {
+        guard !petClipUploading, let session = capture?.sessionID, let clip = capture?.diagnosticPetClip else { return }
+        petClipUploading = true
+        Task { @MainActor in
+            defer { petClipUploading = false }
+            do {
+                try await SyncClient.shared.uploadPetClip(session: session, clip: clip)
+                RecordingStore.removeInventoryClip(session: session, key: "pets")
+                uploadedPetClipSession = session
+                DiagnosticEvents.app.record("scan.pet_clip_uploaded")
+                message = "Nagranie testowe zostało zapisane."
+            } catch {
+                DiagnosticEvents.app.record("scan.pet_clip_upload_failed")
+                message = "Nie udało się wysłać nagrania. Możesz spróbować ponownie."
+            }
         }
     }
 

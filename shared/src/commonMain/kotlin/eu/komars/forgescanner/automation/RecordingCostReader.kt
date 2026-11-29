@@ -8,11 +8,21 @@ class RecordingCostReader(bundled: String, learned: String) {
     private var examples = GameDigitFont.decode(learned).filter { GameDigitFont.plausible(it, reference) }
     private val samples get() = reference + examples
 
+    fun readHammerCounter(width: Int, height: Int, pixels: IntArray): String? =
+        GameDigitFont.readCounterShape(width, height, pixels, samples)?.toString()
+
+    fun readMountKeys(width: Int, height: Int, pixels: IntArray): String? {
+        val digits = crop(width, height, pixels, .34, .27, .91, .78) ?: return null
+        return GameDigitFont.readCounterShape(digits.width, digits.height, digits.pixels, samples)?.toString()
+    }
+
     fun read(key: String, width: Int, height: Int, pixels: IntArray): String? {
         val multiplier = verifiedMultiplier(key, width, height, pixels) ?: return null
-        val amount = price(width, height, pixels) ?: return null
-        val value = GameDigitFont.readCounterShape(amount.width, amount.height, amount.pixels, samples)
-            ?.takeIf { it > 0 } ?: return null
+        val value = sequenceOf(.40, .45).mapNotNull { left ->
+            val amount = crop(width, height, pixels, left, .49, .98, .96) ?: return@mapNotNull null
+            GameDigitFont.readCounterShape(amount.width, amount.height, amount.pixels, samples)
+                ?.takeIf { it > 0 }
+        }.firstOrNull() ?: return null
         return "x$multiplier\n$value"
     }
 
@@ -31,9 +41,10 @@ class RecordingCostReader(bundled: String, learned: String) {
             "skill_cost_x5" -> 5L
             else -> return null
         }
-        val label = crop(width, height, pixels, .63, .04, .98, .49) ?: return null
-        val read = GameDigitFont.readCounterShape(label.width, label.height, label.pixels, samples)
-            ?: return null
+        val read = sequenceOf(.63, .74).mapNotNull { left ->
+            val label = crop(width, height, pixels, left, .04, .98, .49) ?: return@mapNotNull null
+            GameDigitFont.readCounterShape(label.width, label.height, label.pixels, samples)
+        }.firstOrNull() ?: return null
         return expected.takeIf { it == read }
     }
 

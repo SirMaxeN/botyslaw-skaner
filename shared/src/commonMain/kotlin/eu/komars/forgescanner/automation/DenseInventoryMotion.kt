@@ -8,19 +8,25 @@ import kotlin.math.roundToInt
 internal class DenseInventoryMotion(initialPitch: Double) {
     private var pitch = initialPitch
     private var previous: GrayScrollFrame? = null
+    private var lastInputNanos: Long? = null
     private var firstRowBottom: Int? = null
     private var offset = 0.0
     private var tail: Long? = null
+    private var bridgedTail: Long? = null
+    private var bridgedOffset = 0.0
+    private var movingInputGaps = 0
     private var rejected = 0
     private var frames = 0
     private var movingGaps = 0
     private var recentShift = 0.0
 
     val hasLongTravel: Boolean get() = offset > pitch * 6
-    val diagnostic: String get() = "denseFrames=$frames,denseRejected=$rejected,denseMovingGaps=$movingGaps,denseRows=${(offset / pitch).roundToInt()},pitchTenths=${(pitch * 10).roundToInt()}"
+    val diagnostic: String get() = "denseFrames=$frames,denseRejected=$rejected,denseMovingGaps=$movingGaps,movingInputGaps=$movingInputGaps,denseRows=${(offset / pitch).roundToInt()},pitchTenths=${(pitch * 10).roundToInt()}"
 
     fun offer(frame: GrayScrollFrame) {
         val prior = previous
+        val inputGap = lastInputNanos?.let { (frame.timestampNanos - it) / 1_000_000 } ?: 0
+        lastInputNanos = frame.timestampNanos
         previous = frame
         frames++
         val first = firstRowBottom ?: firstOccupiedBottom(frame)?.also {
@@ -39,6 +45,8 @@ internal class DenseInventoryMotion(initialPitch: Double) {
                 rejected++
             } else if (elapsed > 100 && abs(move) > pitch * .10) {
                 movingGaps++
+                if (inputGap > 100) movingInputGaps++
+                else bridgedOffset += move
                 recentShift = 0.0
             } else {
                 // Preserve the negative pull at the top so the rebound does not add a row.
@@ -54,6 +62,8 @@ internal class DenseInventoryMotion(initialPitch: Double) {
             val occupied = trailingCells(frame, bottom)
             if (occupied in 1..4 && frame.height - bottom >= 3) {
                 tail = lastRow * 5L + occupied
+                val bridgedLastRow = ((offset + bridgedOffset + bottom - first) / pitch).roundToInt()
+                bridgedTail = bridgedLastRow * 5L + occupied
             }
         }
     }
@@ -61,6 +71,13 @@ internal class DenseInventoryMotion(initialPitch: Double) {
     fun estimate(): Long? = tail?.takeIf {
         hasLongTravel && frames >= 30 && rejected <= maxOf(4, frames / 30) &&
             movingGaps <= maxOf(2, frames / 100)
+    }
+
+    // A retained still frame can span several valid inputs. Accumulate its later
+    // displacement for manual review while preserving the stricter primary estimate.
+    fun candidate(): Long? = bridgedTail?.takeIf {
+        hasLongTravel && frames >= 30 && rejected <= maxOf(8, frames / 20) &&
+            movingInputGaps <= maxOf(3, frames / 50)
     }
 
     private fun displacement(old: GrayScrollFrame, next: GrayScrollFrame, backward: Int, forward: Int): Double? {

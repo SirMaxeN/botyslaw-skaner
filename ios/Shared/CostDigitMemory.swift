@@ -13,6 +13,12 @@ final class CostDigitMemory {
 
     func recognize(_ image: CGImage, key: String) -> String? {
         guard let pixels = Self.argb(image) else { return nil }
+        if key == "hammers" {
+            return reader.readHammerCounter(width: Int32(image.width), height: Int32(image.height), pixels: pixels)
+        }
+        if key == "mount_keys" {
+            return reader.readMountKeys(width: Int32(image.width), height: Int32(image.height), pixels: pixels)
+        }
         return reader.read(key: key, width: Int32(image.width), height: Int32(image.height), pixels: pixels)
     }
 

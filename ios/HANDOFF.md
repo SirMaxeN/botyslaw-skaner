@@ -221,8 +221,9 @@ checks the visible end during the scan. After a normal broadcast finish, the
 app replays the crops off the main thread, then opens Results. The estimator
 combines adjacent-frame motion with the last visible partial row. An
 unrecognized frame such as Control Center cannot by itself close the list.
-The app removes the local frame files after saving the results. The next scan
-also clears old clips. Diagnostics report the number of stored frames and
+The app removes the local mount clip after saving the results. The last pet
+clip remains local until upload or the start of another resource scan. Only an
+authorized tester can explicitly send it from Results to the paired server. Diagnostics report the number of stored frames and
 the largest timestamp gap per list.
 Replay the private iPad clip locally with `BOTYSLAW_IPAD_PETS_RGB` pointing to
 its 360 × 480 packed RGB24 frames at the original frame cadence. Never put

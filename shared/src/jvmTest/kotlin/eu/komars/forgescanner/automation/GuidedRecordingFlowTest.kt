@@ -156,7 +156,8 @@ class GuidedRecordingFlowTest {
         assertFalse(flow.isCounterReadingUsable("mount_cost", "Przyzwij x10\n490"))
         val mountText = mapOf("mount_keys" to "283", "mount_cost" to "Przyzwij x1\n49")
         assertTrue(flow.observe(mountText).isEmpty())
-        assertEquals(mapOf("mount_keys" to 283L, "mount_cost" to 49L), flow.observe(mountText).associate { it.key to it.value })
+        assertEquals(mapOf("mount_cost" to 49L), flow.observe(mountText).associate { it.key to it.value })
+        assertEquals(mapOf("mount_keys" to 283L), flow.observe(mountText).associate { it.key to it.value })
         assertTrue(flow.instruction().contains("przytrzymaj"))
         val (mountWidth, mountHeight, mountPixels) = loadTabletScreenshot(File(directory, "IMG_0331.PNG").path)
         flow.regions(mountWidth, mountHeight, mountPixels, nextFrameMillis)
@@ -226,6 +227,46 @@ class GuidedRecordingFlowTest {
         flow.regions(width, height, next, 340)
         assertEquals(listOf("pets"), flow.inventoryFieldsForManualReview())
         assertTrue(flow.takeInventoryResults().isEmpty())
+    }
+
+    @Test fun readsTheIPadHammerCounterWithoutVision() {
+        val path = System.getenv("BOTYSLAW_IPAD_HOME_FIXTURE") ?: return
+        val original = ImageIO.read(File(path))
+        val (width, height, pixels) = loadTabletScreenshot(path)
+        val detector = eu.komars.forgescanner.model.GameUiGeometryDetector(width, height, pixels, allowTabletAspect = true)
+        val region = requireNotNull(detector.detect(AutoScanStep.HAMMERS)).region
+        val left = region.left * original.width / width
+        val top = region.top * original.height / height
+        val cropWidth = region.right * original.width / width - left
+        val cropHeight = region.bottom * original.height / height - top
+        val crop = original.getRGB(left, top, cropWidth, cropHeight, null, 0, cropWidth)
+        val font = File("../app/src/main/assets/game_digits_v1.txt").readText()
+        assertEquals("8233", RecordingCostReader(font, "").readHammerCounter(cropWidth, cropHeight, crop))
+    }
+
+    @Test fun recoversSuggestionsFromTheIPadResultCrops() {
+        val path = System.getenv("BOTYSLAW_IPAD_RESULTS_FIXTURES") ?: return
+        val first = ImageIO.read(File(path, "IMG_0344.PNG"))
+        val second = ImageIO.read(File(path, "IMG_0345.PNG"))
+        val reader = RecordingCostReader(File("../app/src/main/assets/game_digits_v1.txt").readText(), "")
+        val hammers = first.getRGB(64, 669, 309, 192, null, 0, 309)
+        val keys = first.getRGB(64, 1020, 422, 192, null, 0, 422)
+        val cost = second.getRGB(64, 708, 442, 192, null, 0, 442)
+        assertEquals("9628", reader.readHammerCounter(309, 192, hammers))
+        assertEquals("283", reader.readMountKeys(422, 192, keys))
+        assertEquals("x5\n188", reader.read("skill_cost_x5", 442, 192, cost))
+    }
+
+    @Test fun ranksUnconfirmedMountKeysByVotes() {
+        val path = System.getenv("BOTYSLAW_IPAD_SCREEN_FIXTURES") ?: return
+        val (width, height, pixels) = loadTabletScreenshot(File(path, "IMG_0331.PNG").path)
+        val flow = GuidedRecordingFlow()
+        flow.regions(width, height, pixels, 100)
+        for (reading in listOf("283", "2831", "283", "263")) {
+            assertTrue(flow.observe(mapOf("mount_keys" to reading)).isEmpty())
+        }
+        assertEquals(283L, flow.deferCounter("mount_keys")?.value)
+        assertEquals(listOf(283L, 2831L, 263L), flow.counterSuggestions("mount_keys").map { it.value })
     }
 
     @Test fun readsAndLearnsSummonCostsWithTheActualMultiplier() {
