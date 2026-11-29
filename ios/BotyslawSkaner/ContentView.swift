@@ -412,27 +412,33 @@ struct ContentView: View {
 struct BroadcastControls: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var screenCaptured = UIScreen.main.isCaptured
+    @State private var requirements: NotificationRequirements?
+    @State private var requestingPermission = false
+    @State private var settingsOpenFailed = false
+
+    private static let screenshotMode = ProcessInfo.processInfo.arguments.contains("--store-screenshot")
+
+    private struct NotificationRequirements {
+        let authorization: UNAuthorizationStatus
+        let banners: Bool
+        let sound: Bool
+
+        init(_ settings: UNNotificationSettings) {
+            authorization = settings.authorizationStatus
+            banners = settings.alertSetting == .enabled && settings.alertStyle == .banner
+            sound = settings.soundSetting == .enabled
+        }
+
+        var authorized: Bool { authorization == .authorized }
+        var ready: Bool { authorized && banners && sound }
+    }
+
+    private var canUsePicker: Bool { screenCaptured || Self.screenshotMode || requirements?.ready == true }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: ScannerAppearance.radius)
-                        .fill(ScannerAppearance.primary)
-                        .allowsHitTesting(false)
-                    BroadcastButton()
-                        .frame(width: BroadcastButton.pickerSize, height: BroadcastButton.pickerSize)
-                        .opacity(0.02)
-                    Image(systemName: screenCaptured ? "stop.circle" : "record.circle")
-                        .font(.system(size: 32))
-                        .foregroundStyle(.white)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-                .frame(width: 56, height: 56)
-                Text(screenCaptured ? "Zakończ transmisję" : "Rozpocznij transmisję")
-                    .font(.headline)
-                Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: 8) {
+            if canUsePicker {
+                broadcastPicker
             }
             if screenCaptured {
                 Text("Przejdź do Forge Master. Gdy Botysław wykryje ekran gry, dostaniesz powiadomienie.")
@@ -441,28 +447,113 @@ struct BroadcastControls: View {
                 Text("Aby zakończyć, użyj czerwonego wskaźnika iPadOS lub kontrolki transmisji.")
                     .font(.caption)
                     .foregroundStyle(ScannerAppearance.muted)
-            } else {
+            } else if canUsePicker {
                 Text("Stuknij ikonę transmisji i potwierdź w oknie systemowym.")
                     .font(.caption)
                     .foregroundStyle(ScannerAppearance.muted)
+            } else if let requirements {
+                notificationSetup(requirements)
+            } else {
+                ProgressView("Sprawdzam ustawienia powiadomień…")
             }
         }
-        .task {
-            guard !ProcessInfo.processInfo.arguments.contains("--store-screenshot") else { return }
-            let notifications = UNUserNotificationCenter.current()
-            let status = (await notifications.notificationSettings()).authorizationStatus
-            DiagnosticEvents.app.record("notifications.authorization", String(status.rawValue))
-            guard status == .notDetermined else { return }
-            let granted = try? await notifications.requestAuthorization(options: [.alert, .sound])
-            DiagnosticEvents.app.record(granted == true ? "notifications.granted" : "notifications.not_granted")
+        .task(id: scenePhase) {
+            guard scenePhase == .active, !Self.screenshotMode else { return }
+            screenCaptured = UIScreen.main.isCaptured
+            await refreshNotificationSettings()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in
             let captured = UIScreen.main.isCaptured
             DiagnosticEvents.app.record("capture.system_state", captured ? "on" : "off")
             screenCaptured = captured
         }
-        .onChange(of: scenePhase) { phase in
-            if phase == .active { screenCaptured = UIScreen.main.isCaptured }
+    }
+
+    private var broadcastPicker: some View {
+    HStack(spacing: 12) {
+        ZStack {
+            RoundedRectangle(cornerRadius: ScannerAppearance.radius)
+                .fill(ScannerAppearance.primary)
+                .allowsHitTesting(false)
+            BroadcastButton()
+                .frame(width: BroadcastButton.pickerSize, height: BroadcastButton.pickerSize)
+                .opacity(0.02)
+            Image(systemName: screenCaptured ? "stop.circle" : "record.circle")
+                .font(.system(size: 32))
+                .foregroundStyle(.white)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .frame(width: 56, height: 56)
+        Text(screenCaptured ? "Zakończ transmisję" : "Rozpocznij transmisję")
+            .font(.headline)
+        Spacer(minLength: 0)
+    }
+    }
+
+    private func notificationSetup(_ requirements: NotificationRequirements) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Przygotuj powiadomienia do skanowania")
+                .font(.headline)
+            Text("Botysław podaje kolejne kroki podczas gry. Włącz wszystkie trzy opcje i wróć tutaj.")
+                .foregroundStyle(ScannerAppearance.muted)
+            requirementRow("Zezwalaj na powiadomienia", enabled: requirements.authorized)
+            requirementRow("Banery", enabled: requirements.banners)
+            requirementRow("Dźwięki", enabled: requirements.sound)
+            if requirements.authorization == .notDetermined {
+                Button("Zezwól na powiadomienia", action: requestPermission)
+                    .buttonStyle(ScannerButtonStyle(.primary))
+                    .disabled(requestingPermission)
+            } else {
+                Button("Otwórz ustawienia powiadomień", action: openNotificationSettings)
+                    .buttonStyle(ScannerButtonStyle(.primary))
+            }
+            if settingsOpenFailed {
+                Text("Otwórz ręcznie: Ustawienia → Powiadomienia → Botysław.")
+                    .font(.caption)
+                    .foregroundStyle(ScannerAppearance.muted)
+            }
+        }
+    }
+
+    private func requirementRow(_ title: String, enabled: Bool) -> some View {
+        Label(title, systemImage: enabled ? "checkmark.circle.fill" : "circle")
+            .foregroundStyle(enabled ? ScannerAppearance.accent : ScannerAppearance.muted)
+            .accessibilityValue(enabled ? "Włączone" : "Wyłączone")
+    }
+
+    @MainActor
+    private func refreshNotificationSettings() async {
+        let current = NotificationRequirements(await UNUserNotificationCenter.current().notificationSettings())
+        guard !Task.isCancelled else { return }
+        requirements = current
+        DiagnosticEvents.app.record(
+            "notifications.requirements",
+            "authorization=\(current.authorization.rawValue), banners=\(current.banners), sound=\(current.sound)"
+        )
+    }
+
+    private func requestPermission() {
+        guard !requestingPermission else { return }
+        requestingPermission = true
+        DiagnosticEvents.app.record("tap.request_notifications")
+        Task { @MainActor in
+            defer { requestingPermission = false }
+            let granted = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+            DiagnosticEvents.app.record(granted == true ? "notifications.granted" : "notifications.not_granted")
+            await refreshNotificationSettings()
+        }
+    }
+
+    private func openNotificationSettings() {
+        DiagnosticEvents.app.record("tap.notification_settings")
+        Task { @MainActor in
+            guard let url = URL(string: UIApplication.openNotificationSettingsURLString) else {
+                settingsOpenFailed = true
+                return
+            }
+            settingsOpenFailed = !(await UIApplication.shared.open(url))
+            if settingsOpenFailed { DiagnosticEvents.app.record("notifications.settings_open_failed") }
         }
     }
 }
