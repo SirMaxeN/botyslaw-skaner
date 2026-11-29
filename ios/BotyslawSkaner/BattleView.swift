@@ -18,7 +18,7 @@ struct BattleView: View {
                 }
                 BroadcastControls()
                 Text("Dla każdej postaci rozpocznij osobną transmisję. Otwórz profil, zatrzymaj się na łącznych obrażeniach i zdrowiu, a potem powoli przewiń bonusy. Wróć tutaj, żeby zakończyć transmisję.")
-                Button("Wczytaj ostatni odczyt", action: refresh)
+                Button("Wczytaj ostatni odczyt") { DiagnosticEvents.app.record("tap.refresh_battle"); refresh() }
                     .buttonStyle(ScannerButtonStyle())
             }
             .listRowBackground(ScannerAppearance.panel)
@@ -42,8 +42,8 @@ struct BattleView: View {
         }
         .scannerListStyle()
         .navigationTitle("Symulacja walki")
-        .onAppear { prepare(); refresh() }
-        .onChange(of: selected) { _ in prepare() }
+        .onAppear { DiagnosticEvents.app.record("screen.battle"); prepare(); refresh() }
+        .onChange(of: selected) { mode in DiagnosticEvents.app.record("battle.profile_selected", mode.rawValue); prepare() }
         .onChange(of: scenePhase) { phase in if phase == .active { refresh() } }
     }
 
@@ -57,24 +57,28 @@ struct BattleView: View {
             Task { await SyncClient.shared.uploadDiagnostic(scan, mode: mode, observedAt: scan.updatedAt) }
             guard captured[mode] != scan.updatedAt else { continue }
             if mode == .mine { mine.read(scan) } else { rival = BattleDraft(); rival.read(scan) }
+            DiagnosticEvents.app.record("battle.capture_loaded", mode.rawValue)
             captured[mode] = scan.updatedAt
             result = nil
         }
     }
 
     private func simulate() {
+        DiagnosticEvents.app.record("tap.simulate_battle")
         guard let mine = mine.input, let rival = rival.input else {
             result = "Ustaw broń lub wybierz brak broni dla obu postaci. Wybierz różne umiejętności."
             return
         }
         let outcome = RecordingBattleSimulator.shared.simulate(player: mine, opponent: rival)
         guard let battle = outcome.result, battle.count > 0 else {
+            DiagnosticEvents.app.record("battle.simulation_failed")
             result = outcome.error ?? "Sprawdź dane obu postaci."
             return
         }
         func percent(_ count: Int32) -> String {
             (Double(count) / Double(battle.count)).formatted(.percent.precision(.fractionLength(1)))
         }
+        DiagnosticEvents.app.record("battle.simulation_completed")
         result = "Wygrana: \(percent(battle.wins)) · przegrana: \(percent(battle.losses)) · remis: \(percent(battle.draws)). Prób: \(battle.count)."
     }
 }

@@ -29,7 +29,9 @@ class GuidedRecordingFlowTest {
 
     @Test fun ignoresUnrecognizedScreens() {
         val flow = GuidedRecordingFlow()
+        assertFalse(flow.gameScreenDetected)
         assertTrue(flow.regions(360, 480, IntArray(360 * 480)).isEmpty())
+        assertFalse(flow.gameScreenDetected)
         repeat(3) { assertTrue(flow.observe(mapOf("hammers" to "123")).isEmpty()) }
         assertTrue(flow.instruction().contains("młotków"))
     }
@@ -42,6 +44,7 @@ class GuidedRecordingFlowTest {
         val flow = GuidedRecordingFlow()
         fun frame(vararg values: Pair<String, String>): List<RecordingValue> {
             flow.regions(image.width, image.height, pixels)
+            assertTrue(flow.gameScreenDetected)
             return flow.observe(mapOf(*values))
         }
         assertTrue(frame("coins" to "2.12m", "gems" to "7 8").isEmpty())

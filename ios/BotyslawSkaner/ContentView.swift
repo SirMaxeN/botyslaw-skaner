@@ -35,7 +35,15 @@ struct ContentView: View {
     @State private var pendingUpload: Submission?
     @State private var sent = false
     @State private var supporters = Supporters.cached()
-    @State private var showSupporters = false
+    @State private var supportersPresentation: SupportersPresentation?
+    @State private var discordCommandCopied = false
+    @State private var showedSupportersIntro = false
+    @State private var recordedLaunch = false
+
+    private struct SupportersPresentation: Identifiable {
+        let id = UUID()
+        let timeout: UInt64?
+    }
 
     private struct Submission {
         let values: [String: Int64]
@@ -68,19 +76,45 @@ struct ContentView: View {
                 }
                 SupportFooter()
             }
+            .onAppear { DiagnosticEvents.app.record("screen.home", pairedName == nil ? "unpaired" : "paired") }
             .disabled(busy)
             .toolbar(.hidden, for: .navigationBar)
         }
         .alert("Botysław Skaner", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
-            Button("OK") { message = nil }
+            Button("OK") { DiagnosticEvents.app.record("tap.dismiss_message"); message = nil }
         } message: {
             Text(message ?? "")
         }
-        .onChange(of: scenePhase) { phase in if phase == .active { reloadCapture() } }
-        .task { await refreshSupporters() }
-        .onChange(of: pairedName) { _ in showSupportersIntroIfNeeded() }
-        .fullScreenCover(isPresented: $showSupporters) {
-            SupportersScreen(supporters: supporters) { showSupporters = false }
+        .onChange(of: scenePhase) { phase in
+            switch phase {
+            case .active:
+                DiagnosticEvents.app.record("scene.active")
+                reloadCapture()
+            case .inactive: DiagnosticEvents.app.record("scene.inactive")
+            case .background: DiagnosticEvents.app.record("scene.background")
+            @unknown default: break
+            }
+        }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            while !Task.isCancelled {
+                await SyncClient.shared.uploadEvents()
+                do { try await Task.sleep(nanoseconds: 10_000_000_000) }
+                catch { return }
+            }
+        }
+        .task {
+            if !recordedLaunch {
+                recordedLaunch = true
+                DiagnosticEvents.app.record("app.launch", pairedName == nil ? "unpaired" : "paired")
+            }
+            showSupportersIntro()
+            await refreshSupporters()
+        }
+        .fullScreenCover(item: $supportersPresentation) { presentation in
+            SupportersScreen(supporters: supporters, timeout: presentation.timeout) {
+                supportersPresentation = nil
+            }
         }
         .task(id: capture?.active == true && scenePhase == .active) {
             guard capture?.active == true, scenePhase == .active else { return }
@@ -105,12 +139,16 @@ struct ContentView: View {
             }
             discordPairing
             if !supporters.names.isEmpty {
-                Button("Wspierający") { showSupporters = true }
+                Button("Wspierający") {
+                    DiagnosticEvents.app.record("tap.open_supporters")
+                    supportersPresentation = SupportersPresentation(timeout: nil)
+                }
                     .buttonStyle(ScannerButtonStyle())
             }
             SupportFooter()
         }
         .disabled(busy)
+        .onAppear { DiagnosticEvents.app.record("screen.options") }
         .navigationTitle("Opcje")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -120,8 +158,12 @@ struct ContentView: View {
             Text("Połącz z Discordem")
                 .font(.headline)
                 .foregroundStyle(ScannerAppearance.accent)
-            Text("Na swoim serwerze Discord wpisz /mobile pair. Skopiuj otrzymany kod i wklej go poniżej.")
+            Text(discordCommandCopied
+                 ? "Skopiowano /mobile pair. Wklej komendę na swoim serwerze Discord i wróć z otrzymanym kodem."
+                 : "Otwórz Discord i wpisz /mobile pair na swoim serwerze. Wróć tutaj z otrzymanym kodem.")
                 .foregroundStyle(ScannerAppearance.muted)
+            Button("Otwórz Discord", action: openDiscordForPairing)
+                .buttonStyle(ScannerButtonStyle(.primary))
             TextField("Kod z /mobile pair", text: $pairingCode)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
@@ -129,9 +171,9 @@ struct ContentView: View {
                 .padding(12)
                 .background(ScannerAppearance.panel, in: RoundedRectangle(cornerRadius: ScannerAppearance.radius))
             Button("Połącz z Discordem", action: pair)
-                .buttonStyle(ScannerButtonStyle(.primary))
+                .buttonStyle(ScannerButtonStyle())
                 .disabled(busy || pairingCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            Text("Po sparowaniu Botysław wysyła na serwer tekstową diagnostykę skanów.")
+            Text("Po sparowaniu Botysław wysyła na serwer tekstową diagnostykę działania aplikacji i skanów.")
                 .font(.footnote)
                 .foregroundStyle(ScannerAppearance.muted)
         }
@@ -150,6 +192,7 @@ struct ContentView: View {
             ScannerBackButton()
             SupportFooter()
         }
+        .onAppear { DiagnosticEvents.app.record("screen.battle_menu") }
         .navigationTitle("Walki")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -173,7 +216,9 @@ struct ContentView: View {
         .navigationTitle("Skaner zasobów")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
+            DiagnosticEvents.app.record("screen.resources")
             if !RecordingStore.prepare(.resources) {
+                DiagnosticEvents.app.record("scan.prepare_failed", "resources")
                 message = "Brak dostępu do danych skanera. Sprawdź konfigurację App Group."
             }
             reloadCapture()
@@ -182,12 +227,13 @@ struct ContentView: View {
 
     private var resourceResults: some View {
         List {
-            Button("Odśwież odczyt") { reloadCapture() }
+            Button("Odśwież odczyt") { DiagnosticEvents.app.record("tap.refresh_resources"); reloadCapture() }
                 .buttonStyle(ScannerButtonStyle())
                 .listRowBackground(ScannerAppearance.background)
             resourceSummary
         }
         .scannerListStyle()
+        .onAppear { DiagnosticEvents.app.record("screen.resource_results") }
         .navigationTitle("Wyniki")
         .navigationBarTitleDisplayMode(.inline)
         .disabled(busy)
@@ -232,17 +278,39 @@ struct ContentView: View {
             supporters = fresh
             RecordingStore.defaults?.set(try? JSONEncoder().encode(fresh), forKey: "supporters-list")
         }
-        showSupportersIntroIfNeeded()
     }
 
-    private func showSupportersIntroIfNeeded() {
-        guard pairedName != nil,
+    private func showSupportersIntro() {
+        guard !showedSupportersIntro, supportersPresentation == nil,
               !ProcessInfo.processInfo.arguments.contains("--store-screenshot"),
-              !supporters.names.isEmpty,
-              let defaults = RecordingStore.defaults,
-              defaults.string(forKey: "supporters-intro") != supporters.introKey else { return }
-        defaults.set(supporters.introKey, forKey: "supporters-intro")
-        showSupporters = true
+              !supporters.names.isEmpty else { return }
+        showedSupportersIntro = true
+        let defaults = UserDefaults.standard
+        let key = "supporters-intro"
+        let full = defaults.string(forKey: key) != supporters.introKey
+        defaults.set(supporters.introKey, forKey: key)
+        // Match Android's static-list timing: 2.6 seconds, tripled for a new list or build.
+        supportersPresentation = SupportersPresentation(timeout: full ? 7_800_000_000 : 2_600_000_000)
+    }
+
+    private func openDiscordForPairing() {
+        guard let discordURL = URL(string: "https://discord.com/channels/@me") else { return }
+        DiagnosticEvents.app.record("tap.open_discord")
+        UIPasteboard.general.string = "/mobile pair"
+        discordCommandCopied = true
+        Task { @MainActor in
+            if await UIApplication.shared.open(discordURL, options: [.universalLinksOnly: true]) {
+                DiagnosticEvents.app.record("discord.opened", "universal_link")
+                return
+            }
+            if let appURL = URL(string: "discord://-/channels/@me"),
+               await UIApplication.shared.open(appURL) {
+                DiagnosticEvents.app.record("discord.opened", "app_scheme")
+                return
+            }
+            let opened = await UIApplication.shared.open(discordURL)
+            DiagnosticEvents.app.record(opened ? "discord.opened" : "discord.open_failed", "web")
+        }
     }
 
     private func readingNote(for field: String, capture: ResourceCapture?) -> String {
@@ -263,6 +331,7 @@ struct ContentView: View {
             Task { await SyncClient.shared.uploadDiagnostic(diagnostic, mode: .resources, observedAt: latest.updatedAt) }
         }
         guard latest.updatedAt != capture?.updatedAt || latest.active != capture?.active else { return }
+        DiagnosticEvents.app.record("scan.capture_loaded", latest.active ? "active" : "finished")
         capture = latest
         entries = latest.values.mapValues { String($0) }
         pendingUpload = nil
@@ -276,18 +345,31 @@ struct ContentView: View {
     }
 
     private func pair() {
+        DiagnosticEvents.app.record("tap.pair_discord")
         let code = pairingCode.trimmingCharacters(in: .whitespacesAndNewlines)
         busy = true
         Task { @MainActor in
             defer { busy = false }
-            do { pairedName = try await SyncClient.shared.pair(code: code); pairingCode = "" }
-            catch { message = error.localizedDescription }
+            do {
+                pairedName = try await SyncClient.shared.pair(code: code)
+                pairingCode = ""
+                DiagnosticEvents.app.record("pair.succeeded")
+                Task { await SyncClient.shared.uploadEvents() }
+            } catch {
+                DiagnosticEvents.app.record("pair.failed")
+                message = error.localizedDescription
+            }
         }
     }
 
     private func send() {
-        guard let capture, !capture.active else { return }
+        DiagnosticEvents.app.record("tap.send_resources")
+        guard let capture, !capture.active else {
+            DiagnosticEvents.app.record("resources.send_blocked", "no_finished_capture")
+            return
+        }
         guard Date().timeIntervalSince(capture.updatedAt) < 30 * 60 else {
+            DiagnosticEvents.app.record("resources.send_blocked", "stale_capture")
             message = "Odczyt ma ponad 30 minut. Zrób świeży skan."
             return
         }
@@ -296,6 +378,7 @@ struct ContentView: View {
             let raw = entries[field.id, default: ""].trimmingCharacters(in: .whitespacesAndNewlines)
             if field.optional && raw.isEmpty { continue }
             guard let number = Int64(raw), (0...9_000_000_000_000).contains(number), !field.isCost || number > 0 else {
+                DiagnosticEvents.app.record("resources.invalid_field", field.id)
                 message = "Sprawdź pole „\(field.title)”."
                 return
             }
@@ -309,8 +392,12 @@ struct ContentView: View {
             do {
                 try await SyncClient.shared.sendResources(submission.values, requestID: submission.id, observedAt: submission.observedAt)
                 sent = true
+                DiagnosticEvents.app.record("resources.sent")
                 message = "Zapisano zasoby na Discordzie."
-            } catch { message = error.localizedDescription }
+            } catch {
+                DiagnosticEvents.app.record("resources.send_failed")
+                message = error.localizedDescription
+            }
         }
     }
 }
@@ -323,16 +410,20 @@ struct BroadcastControls: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 12) {
                 BroadcastButton()
-                    .frame(width: 52, height: 52)
+                    .frame(width: BroadcastButton.pickerSize, height: BroadcastButton.pickerSize)
+                    .frame(width: 56, height: 56, alignment: .center)
                     .background(ScannerAppearance.primary, in: RoundedRectangle(cornerRadius: ScannerAppearance.radius))
                 Text(screenCaptured ? "Zakończ transmisję" : "Rozpocznij transmisję")
                     .font(.headline)
                 Spacer(minLength: 0)
             }
             if screenCaptured {
-                Text("Stuknij ikonę transmisji i wybierz „Zatrzymaj transmisję”. Możesz też użyć czerwonego wskaźnika iPadOS.")
+                Text("Przejdź do Forge Master. Gdy Botysław wykryje ekran gry, dostaniesz powiadomienie.")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(ScannerAppearance.accent)
+                Text("Aby zakończyć, użyj czerwonego wskaźnika iPadOS lub kontrolki transmisji.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ScannerAppearance.muted)
             } else {
                 Text("Stuknij zieloną ikonę transmisji i potwierdź w oknie systemowym.")
                     .font(.caption)
@@ -342,11 +433,16 @@ struct BroadcastControls: View {
         .task {
             guard !ProcessInfo.processInfo.arguments.contains("--store-screenshot") else { return }
             let notifications = UNUserNotificationCenter.current()
-            guard (await notifications.notificationSettings()).authorizationStatus == .notDetermined else { return }
-            _ = try? await notifications.requestAuthorization(options: [.alert, .sound])
+            let status = (await notifications.notificationSettings()).authorizationStatus
+            DiagnosticEvents.app.record("notifications.authorization", String(status.rawValue))
+            guard status == .notDetermined else { return }
+            let granted = try? await notifications.requestAuthorization(options: [.alert, .sound])
+            DiagnosticEvents.app.record(granted == true ? "notifications.granted" : "notifications.not_granted")
         }
         .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in
-            screenCaptured = UIScreen.main.isCaptured
+            let captured = UIScreen.main.isCaptured
+            DiagnosticEvents.app.record("capture.system_state", captured ? "on" : "off")
+            screenCaptured = captured
         }
         .onChange(of: scenePhase) { phase in
             if phase == .active { screenCaptured = UIScreen.main.isCaptured }
@@ -355,14 +451,31 @@ struct BroadcastControls: View {
 }
 
 private struct BroadcastButton: UIViewRepresentable {
+    static let pickerSize: CGFloat = 44
+
     func makeUIView(context: Context) -> RPSystemBroadcastPickerView {
-        let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 52, height: 52))
+        let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: Self.pickerSize, height: Self.pickerSize))
         picker.preferredExtension = "com.sirmaxen.BotyslawSkaner.broadcast"
         picker.showsMicrophoneButton = false
         picker.tintColor = .white
         picker.overrideUserInterfaceStyle = .dark
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped))
+        tap.cancelsTouchesInView = false
+        tap.delaysTouchesBegan = false
+        tap.delaysTouchesEnded = false
+        tap.delegate = context.coordinator
+        picker.addGestureRecognizer(tap)
         return picker
     }
 
     func updateUIView(_ uiView: RPSystemBroadcastPickerView, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        @objc func tapped() { DiagnosticEvents.app.record("tap.replaykit_picker") }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
+    }
 }

@@ -8,14 +8,18 @@ import os
 final class SampleHandler: RPBroadcastSampleHandler {
     private let queue = DispatchQueue(label: "botyslaw.analysis")
     private let frameSlot = DispatchSemaphore(value: 1)
-    private let imageContext = CIContext(options: [.cacheIntermediates: false])
+    private lazy var imageContext = CIContext(options: [.cacheIntermediates: false])
     private let logger = Logger(subsystem: "com.sirmaxen.BotyslawSkaner", category: "broadcast")
-    private var flow = GuidedRecordingFlow()
+    private var flow: GuidedRecordingFlow?
+    private var gameDetectionAnnounced = false
+    private var receivedVideo = false
+    private var lastLoggedScreen: String?
+    private var nextOcrSummary: TimeInterval = 0
     private var capture = ResourceCapture(instruction: "")
     private var nextFrame: TimeInterval = 0
     private var nextOcr: TimeInterval = 0
     private var mode = RecordingMode.resources
-    private var battleReader = RecordingBattleReader()
+    private var battleReader: RecordingBattleReader?
     private var battleResult: BattleCapture?
     private var reviewCrops: [String: Data] = [:]
 
@@ -24,16 +28,21 @@ final class SampleHandler: RPBroadcastSampleHandler {
             mode = RecordingStore.mode()
             nextFrame = 0
             nextOcr = 0
-            battleReader = RecordingBattleReader()
+            flow = nil
+            battleReader = nil
+            gameDetectionAnnounced = false
+            receivedVideo = false
+            lastLoggedScreen = nil
+            nextOcrSummary = 0
             battleResult = nil
+            DiagnosticEvents.broadcast.record("broadcast.started", mode.rawValue)
+            logger.info("ReplayKit broadcast started.")
             reviewCrops.removeAll()
             if mode != .resources {
-                Notifier.shared.prompt("Otwórz profil wybranej postaci. Następnie powoli przewiń bonusy.")
+                Notifier.shared.prompt("Przejdź do Forge Master i otwórz profil wybranej postaci.")
                 return
             }
-            flow = GuidedRecordingFlow()
-            capture = ResourceCapture(instruction: flow.instruction())
-            nextFrame = 0
+            capture = ResourceCapture(instruction: "Przejdź do Forge Master i otwórz ekran główny gry.")
             persist()
             Notifier.shared.prompt(capture.instruction)
         }
@@ -45,6 +54,11 @@ final class SampleHandler: RPBroadcastSampleHandler {
         let orientation = (CMGetAttachment(sampleBuffer, key: RPVideoSampleOrientationKey as CFString, attachmentModeOut: nil) as? NSNumber)?.int32Value ?? 1
         queue.async { [self] in
             defer { frameSlot.signal() }
+            if !receivedVideo {
+                receivedVideo = true
+                logger.info("ReplayKit delivered the first video frame.")
+                DiagnosticEvents.broadcast.record("broadcast.first_video")
+            }
             let now = ProcessInfo.processInfo.systemUptime
             guard now >= nextFrame else { return }
             nextFrame = now + (mode == .resources ? 0.07 : 0.7)
@@ -52,11 +66,23 @@ final class SampleHandler: RPBroadcastSampleHandler {
         }
     }
 
+    override func broadcastPaused() {
+        DiagnosticEvents.broadcast.record("broadcast.paused")
+    }
+
+    override func broadcastResumed() {
+        DiagnosticEvents.broadcast.record("broadcast.resumed")
+    }
+
     override func broadcastFinished() {
         queue.sync {
+            logger.info("ReplayKit broadcast finished.")
+            DiagnosticEvents.broadcast.record("broadcast.finished", receivedVideo ? "video_received" : "no_video")
             guard mode == .resources else { return }
-            flow.finishInventory()
-            apply(flow.takeInventoryResults())
+            if let flow {
+                flow.finishInventory()
+                apply(flow.takeInventoryResults(), flow: flow, notify: false)
+            }
             capture.active = false
             capture.reviewCrops = reviewCrops
             persist()
@@ -92,9 +118,29 @@ final class SampleHandler: RPBroadcastSampleHandler {
             let rgb = Int32(bytes[offset]) << 16 | Int32(bytes[offset + 1]) << 8 | Int32(bytes[offset + 2])
             argb.set(index: Int32(index), value: rgb | Int32(bitPattern: 0xff000000))
         }
+        let flow = self.flow ?? GuidedRecordingFlow()
+        self.flow = flow
         let proposals = flow.regions(width: Int32(width), height: Int32(height), pixels: argb, nowMillis: Int64(now * 1000))
         let inventories = flow.takeInventoryResults()
-        guard now >= nextOcr, !proposals.isEmpty else { apply(inventories); return }
+        if flow.gameScreenDetected && lastLoggedScreen != flow.gameScreenName {
+            lastLoggedScreen = flow.gameScreenName
+            DiagnosticEvents.broadcast.record("scan.game_screen", flow.gameScreenName)
+        }
+        if !gameDetectionAnnounced {
+            guard flow.gameScreenDetected else { return }
+            gameDetectionAnnounced = true
+            DiagnosticEvents.broadcast.record("scan.game_detected")
+            capture.instruction = "Wykryto Forge Master. Zaczekaj, sprawdzam ekran."
+            capture.updatedAt = Date()
+            persist()
+            Notifier.shared.prompt(capture.instruction)
+            nextOcr = now + 0.8
+            return
+        }
+        guard now >= nextOcr, !proposals.isEmpty else {
+            if !inventories.isEmpty { apply(inventories, flow: flow) }
+            return
+        }
         nextOcr = now + 0.5
         let regions = Dictionary(uniqueKeysWithValues: proposals.map { counter in
             let box = counter.region
@@ -106,14 +152,18 @@ final class SampleHandler: RPBroadcastSampleHandler {
         let ocrScale = min(1, 960 / extent.width)
         let sharp = image.transformed(by: CGAffineTransform(scaleX: ocrScale, y: ocrScale))
         guard let source = imageContext.createCGImage(sharp, from: sharp.extent.integral) else {
-            apply(inventories + flow.observe(textByCounter: [:]))
+            apply(inventories + flow.observe(textByCounter: [:]), flow: flow)
             return
         }
         let readings = (try? VisionOcr.recognize(source, regions: regions)) ?? [:]
+        if now >= nextOcrSummary {
+            nextOcrSummary = now + 4
+            DiagnosticEvents.broadcast.record("scan.ocr", "regions=\(regions.count), readings=\(readings.count)")
+        }
         for (key, region) in regions where readings[key]?.isEmpty == false || reviewCrops[key] == nil {
             if let data = Self.reviewCrop(from: source, region: region) { reviewCrops[key] = data }
         }
-        apply(inventories + flow.observe(textByCounter: readings))
+        apply(inventories + flow.observe(textByCounter: readings), flow: flow)
     }
 
     private static func reviewCrop(from image: CGImage, region: CGRect) -> Data? {
@@ -128,11 +178,13 @@ final class SampleHandler: RPBroadcastSampleHandler {
     }
 
     private func analyzeBattle(_ image: CIImage) {
+        let reader = battleReader ?? RecordingBattleReader()
+        battleReader = reader
         let scale = min(1, 960 / image.extent.width)
         let scaled = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         guard let bitmap = imageContext.createCGImage(scaled, from: scaled.extent.integral),
               let text = try? VisionOcr.recognize(bitmap, regions: ["profile": CGRect(x: 0, y: 0, width: 1, height: 1)])["profile"],
-              let stats = battleReader.observe(text: text) else { return }
+              let stats = reader.observe(text: text) else { return }
         let bonuses = stats.bonuses.mapValues { $0.doubleValue }
         let caps = stats.caps.mapValues { $0.doubleValue }
         guard battleResult?.damage != stats.damage || battleResult?.health != stats.health ||
@@ -140,16 +192,24 @@ final class SampleHandler: RPBroadcastSampleHandler {
         let next = BattleCapture(damage: stats.damage, health: stats.health, bonuses: bonuses, caps: caps, updatedAt: Date())
         do {
             try RecordingStore.saveBattle(next, mode: mode)
-            if battleResult == nil { Notifier.shared.prompt("Obrażenia i zdrowie odczytane. Przewiń bonusy do końca i zatrzymaj transmisję.") }
+            if battleResult == nil {
+                DiagnosticEvents.broadcast.record("battle.profile_detected", mode.rawValue)
+                Notifier.shared.prompt("Wykryto profil w Forge Master. Przewiń bonusy do końca i zatrzymaj transmisję.")
+            }
+            DiagnosticEvents.broadcast.record("battle.profile_updated", mode.rawValue)
             battleResult = next
         } catch {
             logger.error("Nie udało się zapisać odczytu profilu w App Group.")
+            DiagnosticEvents.broadcast.record("battle.persist_failed", mode.rawValue)
         }
     }
 
-    private func apply(_ confirmed: [RecordingValue]) {
+    private func apply(_ confirmed: [RecordingValue], flow: GuidedRecordingFlow, notify: Bool = true) {
         let instruction = flow.instruction()
         guard !confirmed.isEmpty || capture.instruction != instruction else { return }
+        if !confirmed.isEmpty {
+            DiagnosticEvents.broadcast.record("scan.fields_confirmed", confirmed.map(\.key).sorted().joined(separator: ","))
+        }
         for reading in confirmed {
             capture.values[reading.key] = reading.value
             if reading.abbreviated {
@@ -170,11 +230,15 @@ final class SampleHandler: RPBroadcastSampleHandler {
         capture.instruction = instruction
         capture.updatedAt = Date()
         persist()
-        if changed && !flow.isInventorySettling { Notifier.shared.prompt(instruction) }
+        if changed { DiagnosticEvents.broadcast.record("scan.instruction_changed", flow.gameScreenName) }
+        if notify && changed && !flow.isInventorySettling { Notifier.shared.prompt(instruction) }
     }
 
     private func persist() {
         do { try RecordingStore.save(capture) }
-        catch { logger.error("Nie udało się zapisać wyniku w App Group.") }
+        catch {
+            logger.error("Nie udało się zapisać wyniku w App Group.")
+            DiagnosticEvents.broadcast.record("scan.persist_failed", mode.rawValue)
+        }
     }
 }

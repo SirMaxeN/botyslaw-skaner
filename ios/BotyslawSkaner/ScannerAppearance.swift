@@ -115,7 +115,7 @@ struct ScannerBackButton: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        Button("Menu główne") { dismiss() }
+        Button("Menu główne") { DiagnosticEvents.app.record("tap.main_menu"); dismiss() }
             .buttonStyle(ScannerButtonStyle())
     }
 }

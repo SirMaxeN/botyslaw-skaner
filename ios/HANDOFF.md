@@ -118,12 +118,33 @@ Verify an unpaired launch, successful Discord pairing, navigation to resources
 and battles, returning to the menu, opening and dismissing the supporter screen,
 and the support link. On an iPad, tap the green system broadcast control and
 verify that the picker opens, Botyslaw starts and stops, and results update.
+After iPadOS confirms the broadcast, switch to Forge Master manually and
+check that the first recognized game screen produces a notification. For an
+invalid session, note whether Control Center can start the same extension and
+check the ReplayKit lifecycle messages from the broadcast process.
+
+## Remote iOS diagnostics
+
+The app and the ReplayKit extension write separate bounded JSONL timelines in
+the App Group. Each event carries a timestamp, build number, process session,
+and a fixed event name. The app uploads changed snapshots to the authenticated
+`POST /mobile/logs` endpoint after pairing and while it is open. Pre-pairing
+and offline events remain local until the next successful upload.
+
+On the server, inspect `ext/logs/ios-events-app.jsonl` and
+`ext/logs/ios-events-broadcast.jsonl` for the paired tester. Pull the files
+with `npm run diagnostics:pull` in the bot repository. Compare the picker tap,
+system capture changes, extension start, first frame, game recognition,
+notification scheduling, OCR stages and finish. If there is no extension
+start entry, the failure is before that callback or App Group access failed.
+iPadOS picker interactions, inputs in Forge Master, credentials, and images
+are not recorded in this timeline.
 
 ## First launch: Discord pairing
 
-A fresh install shows the Discord setup before the scanner and simulator.
-Run `/mobile pair` on your Discord server and enter the resulting code in the
-app. Successful pairing opens the main menu. Existing paired installations skip
+The timed supporter intro appears first. A fresh install then shows Discord
+setup before the scanner and simulator. Open Discord from setup to copy
+`/mobile pair`, run it on your server, and return with the resulting code. Successful pairing opens the main menu. Existing paired installations skip
 setup and keep their current account.
 
 ## Pierwszy test na iPadzie i iPhonie

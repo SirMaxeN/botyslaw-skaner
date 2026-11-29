@@ -21,6 +21,44 @@ final class SyncClient {
     }
 
     private var pendingDiagnostics = Set<RecordingMode>()
+    @MainActor private var pendingEventUpload = false
+    @MainActor private var eventUploadToken: String?
+    @MainActor private var uploadedEvents: [DiagnosticEvents.Source: Data] = [:]
+
+    @MainActor
+    func uploadEvents() async {
+        guard !pendingEventUpload,
+              !ProcessInfo.processInfo.arguments.contains("--store-screenshot"),
+              let credential = try? JSONDecoder().decode(Credential.self, from: credentialData()) else { return }
+        if eventUploadToken != credential.token {
+            eventUploadToken = credential.token
+            uploadedEvents.removeAll()
+        }
+        var snapshots: [DiagnosticEvents.Source: Data] = [:]
+        var files: [[String: Any]] = []
+        for source in DiagnosticEvents.Source.allCases {
+            guard let data = DiagnosticEvents.snapshot(source), !data.isEmpty, uploadedEvents[source] != data,
+                  let text = String(data: data, encoding: .utf8) else { continue }
+            snapshots[source] = data
+            files.append(["path": "ext/logs/\(source.filename)", "append": false, "content": text])
+        }
+        guard !files.isEmpty else { return }
+        pendingEventUpload = true
+        defer { pendingEventUpload = false }
+        do {
+            let reply = try await post("logs", body: ["files": files], token: credential.token)
+            let response = try JSONDecoder().decode(LogUploadResponse.self, from: reply)
+            if response.status == "saved" {
+                uploadedEvents.merge(snapshots) { _, new in new }
+            }
+        } catch {
+            // The next foreground check retries the same bounded snapshot without duplicating events.
+        }
+    }
+
+    private struct LogUploadResponse: Decodable {
+        let status: String
+    }
 
     @MainActor
     func uploadDiagnostic<T: Encodable>(_ snapshot: T, mode: RecordingMode, observedAt: Date) async {

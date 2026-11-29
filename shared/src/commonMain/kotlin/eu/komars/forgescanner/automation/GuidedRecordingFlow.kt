@@ -24,6 +24,8 @@ class GuidedRecordingFlow {
         GameScreenKind.TECHNOLOGY to listOf(Field("red_vials", icon = TopCounters.Icon.RED), Field("green_vials", icon = TopCounters.Icon.GREEN))
     )
     private var previousScreen = GameScreenKind.UNKNOWN
+    val gameScreenDetected: Boolean get() = previousScreen != GameScreenKind.UNKNOWN
+    val gameScreenName: String get() = previousScreen.name.lowercase()
     private var visible = emptyList<RecordingCounter>()
     private var previous = emptyMap<String, RecordingValue>()
     private val accepted = linkedMapOf<String, RecordingValue>()

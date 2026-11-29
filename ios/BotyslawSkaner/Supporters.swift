@@ -40,6 +40,7 @@ struct Supporters: Codable {
 
 struct SupportersScreen: View {
     let supporters: Supporters
+    let timeout: UInt64?
     let close: () -> Void
     @Environment(\.dynamicTypeSize) private var textSize
 
@@ -74,20 +75,36 @@ struct SupportersScreen: View {
                         .overlay { shape.strokeBorder(colors[index % colors.count]) }
                 }
             }
-            Button("Tapnij, żeby kontynuować", action: close)
+            Button("Tapnij, żeby kontynuować") { DiagnosticEvents.app.record("tap.close_supporters"); close() }
                 .buttonStyle(ScannerButtonStyle(.quiet))
         }
         .accessibilityAction(.escape) { close() }
+        .task {
+            DiagnosticEvents.app.record("screen.supporters", timeout == nil ? "manual" : "intro")
+            guard let timeout else { return }
+            do {
+                try await Task.sleep(nanoseconds: timeout)
+                DiagnosticEvents.app.record("supporters.timeout")
+                close()
+            } catch {
+                // Dismissal cancels the timer.
+            }
+        }
     }
 }
 
 struct SupportFooter: View {
+    @Environment(\.openURL) private var openURL
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Tworzone przez SirMaxeN").font(.caption)
             Text("Tworzę aplikacje z pasji i udostępniam je całkowicie za darmo. Jeśli doceniasz moją pracę i chcesz wesprzeć utrzymanie serwerów i rozwój Botysława, możesz postawić mi kawę. Dzięki za każde wsparcie!")
                 .font(.footnote)
-            Link("☕ Postaw mi kawę", destination: URL(string: "https://buymeacoffee.com/sirmaxen")!)
+            Button("☕ Postaw mi kawę") {
+                DiagnosticEvents.app.record("tap.support_link")
+                openURL(URL(string: "https://buymeacoffee.com/sirmaxen")!)
+            }
                 .buttonStyle(ScannerButtonStyle(.quiet))
         }
         .foregroundStyle(ScannerAppearance.muted)
