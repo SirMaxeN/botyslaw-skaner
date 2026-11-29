@@ -23,6 +23,7 @@ class GuidedRecordingFlow {
         GameScreenKind.TECHNOLOGY to listOf(Field("red_vials", AutoScanStep.RED_VIALS), Field("green_vials", AutoScanStep.GREEN_VIALS))
     )
     private var previousScreen = GameScreenKind.UNKNOWN
+    private var lastKnownScreen = GameScreenKind.UNKNOWN
     private var compactTabletLayout = false
     val gameScreenDetected: Boolean get() = previousScreen != GameScreenKind.UNKNOWN
     val gameScreenName: String get() = previousScreen.name.lowercase()
@@ -30,13 +31,15 @@ class GuidedRecordingFlow {
     var reviewRegions = emptyList<RecordingCounter>()
         private set
     private var previous = emptyMap<String, RecordingValue>()
+    private val consecutiveMatches = mutableMapOf<String, Int>()
+    private val deferredOnScreen = mutableSetOf<String>()
     private val accepted = linkedMapOf<String, RecordingValue>()
     private val manualReview = mutableSetOf<String>()
     private val suggestions = mutableMapOf<String, RecordingValue>()
     private val counterAttempts = mutableMapOf<String, Int>()
 
     fun canDeferCounter(key: String): Boolean =
-        key in REQUIRED_COUNTERS && key !in accepted && key !in manualReview
+        (key in REQUIRED_COUNTERS || key in TECHNOLOGY_COUNTERS) && key !in accepted && key !in deferredOnScreen
 
     private fun pendingRequiredCounters(): List<String> =
         fields[previousScreen].orEmpty().map { it.key }.filter(::canDeferCounter)
@@ -51,7 +54,8 @@ class GuidedRecordingFlow {
 
     fun deferCounter(key: String): RecordingValue? {
         if (!canDeferCounter(key)) return null
-        manualReview.add(key)
+        deferredOnScreen.add(key)
+        if (key in REQUIRED_COUNTERS) manualReview.add(key)
         reviewSkippedMountList()
         return suggestions.remove(key)
     }
@@ -65,6 +69,8 @@ class GuidedRecordingFlow {
     private var inventoryReviewThisVisit = false
     private var outsideInventory = 0
     private val inventories = mutableListOf<RecordingValue>()
+    private val inventoryDiagnostics = mutableListOf<String>()
+    private var technologyFinished = false
     private val inventoryReview = mutableSetOf<String>()
     val inventoryStatus: String? get() = inventoryKey(previousScreen)?.let { key ->
         val current = inventory?.takeIf { it.kind == previousScreen }
@@ -90,8 +96,20 @@ class GuidedRecordingFlow {
 
     fun inventoryFieldsForManualReview(): List<String> = inventoryReview.toList()
 
+    fun takeInventoryDiagnostics(): List<String> =
+        inventoryDiagnostics.toList().also { inventoryDiagnostics.clear() }
+
+    fun requiresManualEntry(key: String): Boolean = key in REQUIRED_COUNTERS
+
+    private fun finishCurrentInventory(): RecordingValue? {
+        val current = inventory ?: return null
+        val value = current.finish()
+        current.diagnostic?.let(inventoryDiagnostics::add)
+        return value
+    }
+
     fun finishInventory() {
-        val value = inventory?.finish()
+        val value = finishCurrentInventory()
         if (value != null) {
             saveInventoryValue(value)
         } else if (inventoryScreenFrames >= 2) {
@@ -109,7 +127,13 @@ class GuidedRecordingFlow {
         val detector = GameUiGeometryDetector(width, height, pixels, allowTabletAspect = true)
         val kind = detector.screenKind()
         compactTabletLayout = detector.compactTabletLayout
-        if (previousScreen != kind) previous = emptyMap()
+        if (kind != GameScreenKind.UNKNOWN && lastKnownScreen != kind) {
+            previous = emptyMap()
+            consecutiveMatches.clear()
+            counterAttempts.clear()
+            deferredOnScreen.clear()
+            lastKnownScreen = kind
+        }
         previousScreen = kind
         if (nowMillis > 0) {
             if (inventoryScreen != null && inventoryScreen != kind) {
@@ -135,7 +159,7 @@ class GuidedRecordingFlow {
         }
         reviewSkippedMountList()
         visible = fields[kind].orEmpty().mapNotNull { field ->
-            if (resolved(field.key)) null
+            if (field.key in accepted || field.key in deferredOnScreen) null
             else {
                 val region = detector.detect(field.step)?.region
                 region?.let { RecordingCounter(field.key, it) }
@@ -143,7 +167,7 @@ class GuidedRecordingFlow {
         }
         reviewRegions = buildList {
             for (field in fields[kind].orEmpty()) {
-                if (!resolved(field.key) && visible.none { it.key == field.key }) {
+                if (field.key !in accepted && visible.none { it.key == field.key }) {
                     detector.reviewRegion(field.step)?.let { add(RecordingCounter(field.key, it)) }
                 }
             }
@@ -170,9 +194,13 @@ class GuidedRecordingFlow {
         }
         if (compactTabletLayout && multiplier != null && !multiplier.containsMatchIn(raw)) return null
         val cleaned = GameNumberParser.cleanSuffixes(multiplier?.replace(raw, "") ?: raw)
-        val parsed = GameNumberParser.parse(cleaned)
-            ?: GameNumberParser.tokenPattern.findAll(cleaned).toList().singleOrNull()?.value?.let(GameNumberParser::parse)
-            ?: return null
+        val direct = GameNumberParser.parse(cleaned)
+        val parsed = direct ?: if (key in STRICT_COUNTERS) {
+            return null
+        } else {
+            GameNumberParser.tokenPattern.findAll(cleaned).toList().singleOrNull()?.value?.let(GameNumberParser::parse)
+                ?: return null
+        }
         val amount = parsed.wholeValueOrNull()?.takeIf { it <= ScanSession.MAX_VALUE } ?: return null
         if (key.endsWith("_cost") || key == "skill_cost_x5") {
             if (amount == 0L || parsed.abbreviated) return null
@@ -185,12 +213,19 @@ class GuidedRecordingFlow {
             textByCounter[counter.key]?.let { parseCounter(counter.key, it) }
         }.associateBy { it.key }
         values.values.filter { canDeferCounter(it.key) }.forEach { suggestions[it.key] = it }
+        consecutiveMatches.keys.retainAll(values.keys)
         val confirmed = values.values.filter { reading ->
             val prior = previous[reading.key]
-            prior != null && prior.value == reading.value && prior.abbreviated == reading.abbreviated && !resolved(reading.key)
+            val matches = if (prior?.value == reading.value && prior.abbreviated == reading.abbreviated) {
+                (consecutiveMatches[reading.key] ?: 1) + 1
+            } else 1
+            consecutiveMatches[reading.key] = matches
+            val requiredMatches = if (reading.key in STRICT_COUNTERS) 3 else 2
+            matches >= requiredMatches && reading.key !in accepted
         }
         confirmed.forEach {
             accepted[it.key] = it
+            manualReview.remove(it.key)
             suggestions.remove(it.key)
         }
         previous = values
@@ -206,7 +241,7 @@ class GuidedRecordingFlow {
 
     private fun finishListIfReady(key: String, nowMillis: Long) {
         if (inventory?.endVisible == true) {
-            val value = inventory?.finish()
+            val value = finishCurrentInventory()
             if (value != null) {
                 saveInventoryValue(value)
             } else {
@@ -228,21 +263,32 @@ class GuidedRecordingFlow {
         }
     }
 
-    fun instruction(): String = guidedInventory?.instruction() ?: when {
-        !resolved("hammers") -> "Otwórz ekran główny gry i pokaż licznik młotków."
-        !mountCountersResolved() -> "Otwórz przyzywanie wierzchowców i pokaż klucze oraz koszt x1."
-        previousScreen == GameScreenKind.MOUNTS && "mounts" in accepted ->
-            "Koniec listy wierzchowców. Zamknij ją i otwórz umiejętności."
-        previousScreen == GameScreenKind.MOUNTS && inventoryReviewThisVisit ->
-            "Zamknij listę i otwórz umiejętności."
-        !resolved("skill_tickets") || !resolved("skill_cost_x5") -> "Otwórz umiejętności i pokaż bilety oraz koszt x5."
-        "mounts" !in accepted && "mounts" !in inventoryReview -> "Otwórz górę listy wierzchowców i powoli przewiń do końca."
-        "pets" !in accepted && "pets" !in inventoryReview -> "Otwórz górę listy zwierzaków lub jajek."
-        else -> "Możesz otworzyć Drzewo technologii. Potem zatrzymaj transmisję i wróć do Botysława."
+    fun instruction(): String {
+        val listsResolved = listOf("mounts", "pets").all { it in accepted || it in inventoryReview }
+        if (listsResolved && REQUIRED_COUNTERS.all(::resolved) &&
+            previousScreen == GameScreenKind.TECHNOLOGY &&
+            TECHNOLOGY_COUNTERS.all { it in accepted || it in deferredOnScreen }) {
+            technologyFinished = true
+        }
+        return guidedInventory?.instruction() ?: when {
+            !resolved("hammers") -> "Otwórz ekran główny gry i pokaż licznik młotków."
+            !mountCountersResolved() -> "Otwórz przyzywanie wierzchowców i pokaż klucze oraz koszt x1."
+            previousScreen == GameScreenKind.MOUNTS && "mounts" in accepted ->
+                "Koniec listy wierzchowców. Zamknij ją i otwórz umiejętności."
+            previousScreen == GameScreenKind.MOUNTS && inventoryReviewThisVisit ->
+                "Zamknij listę i otwórz umiejętności."
+            !resolved("skill_tickets") || !resolved("skill_cost_x5") -> "Otwórz umiejętności i pokaż bilety oraz koszt x5."
+            "mounts" !in accepted && "mounts" !in inventoryReview -> "Otwórz górę listy wierzchowców i powoli przewiń do końca."
+            "pets" !in accepted && "pets" !in inventoryReview -> "Otwórz górę listy zwierzaków lub jajek."
+            technologyFinished -> "To już wszystko. Wróć do Botysława i zakończ transmisję."
+            else -> "Otwórz Drzewo technologii."
+        }
     }
 
     private companion object {
-        const val MAX_COUNTER_ATTEMPTS = 6
+        const val MAX_COUNTER_ATTEMPTS = 10
+        val STRICT_COUNTERS = setOf("coins", "gems", "skill_tickets")
+        val TECHNOLOGY_COUNTERS = setOf("red_vials", "green_vials")
         const val INVENTORY_LAYOUT_TIMEOUT_MILLIS = 8_000L
         val MOUNT_MULTIPLIER = Regex("[x×]\\s*1(?![0-9])", RegexOption.IGNORE_CASE)
         val SKILL_MULTIPLIER = Regex("[x×]\\s*5(?![0-9])", RegexOption.IGNORE_CASE)

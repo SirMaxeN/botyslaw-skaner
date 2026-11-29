@@ -12,6 +12,10 @@ internal class RecordingInventory(
     private val end = InventoryEndDetector()
     private val matcher = ScrollSequenceAnalyzer()
     private var settledReference: GrayScrollFrame? = null
+    private var firstFrame: GrayScrollFrame? = null
+    private var latestFrame: GrayScrollFrame? = null
+    var diagnostic: String? = null
+        private set
     private var stillSinceMillis = 0L
     var endVisible = false
         private set
@@ -34,6 +38,8 @@ internal class RecordingInventory(
         val frame = GrayScrollFrame(region.width, region.height, ByteArray(region.width * region.height) { index ->
             gray(pixels[(region.top + index / region.width) * w + region.left + index % region.width])
         }, timestampNanos = nowMillis * 1_000_000)
+        if (firstFrame == null) firstFrame = frame
+        latestFrame = frame
         session.offer(frame)
         val endStatus = end.observe(frame, rowHeight, nowMillis)
         endVisible = endStatus == InventoryEndDetector.Status.VISIBLE_END
@@ -47,9 +53,18 @@ internal class RecordingInventory(
 
     fun finish(): RecordingValue? {
         val result = session.finish()
+        diagnostic = "$key:frames=${result.frames},gap=${result.largestGapMillis},uncertain=${result.uncertainFrames},inferred=${result.inferredRows},lowConfidence=${result.lowConfidence},end=$endVisible"
+        val first = firstFrame
+        val last = latestFrame
+        if (kind == GameScreenKind.MOUNTS && endVisible && first != null && last != null &&
+            matcher.repeatedCapture(first, last)) {
+            val visibleCells = InventoryRowAccumulator(5, rowHeight)
+            visibleCells.observe(last, 0.0)
+            if (visibleCells.count == 1L && visibleCells.lastOccupiedRow == 0) return RecordingValue(key, 0, false)
+        }
         val estimate = result.approximate || result.failureFrame != null || !endVisible
         val count = result.count - baseCount
-        if (count < 0 || (count == 0L && estimate)) return null
+        if (result.lowConfidence || count < 0 || (count == 0L && estimate)) return null
         return RecordingValue(key, count, estimate)
     }
 

@@ -57,7 +57,7 @@ class GuidedRecordingFlowTest {
 
         val flow = GuidedRecordingFlow()
         flow.deferCounter("hammers")
-        repeat(5) {
+        repeat(9) {
             assertTrue(flow.regions(width, height, pixels).isEmpty())
             assertEquals("mounts", flow.gameScreenName)
             assertTrue(flow.hasPendingRequiredCounters())
@@ -131,7 +131,7 @@ class GuidedRecordingFlowTest {
         flow.deferCounter("hammers")
 
         var nextFrameMillis = 100L
-        fun visit(name: String, screen: String, numbers: Map<String, PixelRegion>) {
+        fun visit(name: String, screen: String, numbers: Map<String, PixelRegion>, frameInterval: Long = 75) {
             val (width, height, pixels) = loadTabletScreenshot(File(directory, name).path)
             val regions = flow.regions(width, height, pixels, nextFrameMillis).associate { it.key to it.region }
             assertEquals(screen, flow.gameScreenName)
@@ -142,7 +142,7 @@ class GuidedRecordingFlowTest {
                 assertTrue(actual.width < width / 4, "$key: oversized region $actual")
             }
             repeat(24) {
-                nextFrameMillis += 75
+                nextFrameMillis += frameInterval
                 flow.regions(width, height, pixels, nextFrameMillis)
             }
             nextFrameMillis += 75
@@ -151,7 +151,7 @@ class GuidedRecordingFlowTest {
         visit("IMG_0331.PNG", "mounts", mapOf(
             "mount_keys" to PixelRegion(176, 121, 191, 127),
             "mount_cost" to PixelRegion(179, 337, 194, 346)
-        ))
+        ), frameInterval = 180)
         assertFalse(flow.isCounterReadingUsable("mount_cost", "Przyzwij x10\n490"))
         val mountText = mapOf("mount_keys" to "283", "mount_cost" to "Przyzwij x1\n49")
         assertTrue(flow.observe(mountText).isEmpty())
@@ -178,7 +178,8 @@ class GuidedRecordingFlowTest {
 
         val skillText = mapOf("skill_tickets" to "5.07k", "skill_cost_x5" to "Przyzwij x5\n188")
         assertTrue(flow.observe(skillText).isEmpty())
-        assertEquals(mapOf("skill_tickets" to 5070L, "skill_cost_x5" to 188L), flow.observe(skillText).associate { it.key to it.value })
+        assertEquals(mapOf("skill_cost_x5" to 188L), flow.observe(skillText).associate { it.key to it.value })
+        assertEquals(mapOf("skill_tickets" to 5070L), flow.observe(skillText).associate { it.key to it.value })
 
         visit("IMG_0333.PNG", "pets", mapOf("shells" to PixelRegion(27, 14, 50, 21)))
         assertTrue(flow.instruction().contains("przytrzymaj"))
@@ -188,6 +189,11 @@ class GuidedRecordingFlowTest {
             "green_vials" to PixelRegion(28, 36, 50, 43)
         ))
         assertEquals(listOf(RecordingValue("pets", 17, true)), flow.takeInventoryResults())
+        assertEquals("Otwórz Drzewo technologii.", flow.instruction())
+        val vialText = mapOf("red_vials" to "35.6k", "green_vials" to "2.61k")
+        assertTrue(flow.observe(vialText).isEmpty())
+        assertEquals(2, flow.observe(vialText).size)
+        assertTrue(flow.instruction().contains("zakończ transmisję"))
     }
 
     @Test fun incompleteMountListDoesNotSendPlayerBackAfterSkills() {
@@ -249,6 +255,7 @@ class GuidedRecordingFlowTest {
         }
         assertTrue(frame("coins" to "2.12m", "gems" to "7 8").isEmpty())
         assertTrue(frame("coins" to "2.13m").isEmpty())
+        assertTrue(frame("coins" to "2.12m", "gems" to "7").isEmpty())
         assertTrue(frame("coins" to "2.12m", "gems" to "7").isEmpty())
         assertEquals(listOf(RecordingValue("coins", 2_120_000, true, "2.12m"), RecordingValue("gems", 7, false)),
             frame("coins" to "2.12m", "gems" to "7"))

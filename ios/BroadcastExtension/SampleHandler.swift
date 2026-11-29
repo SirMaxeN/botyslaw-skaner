@@ -7,6 +7,11 @@ import os
 
 final class SampleHandler: RPBroadcastSampleHandler {
     private let queue = DispatchQueue(label: "botyslaw.analysis")
+    private let ocrQueue = DispatchQueue(label: "botyslaw.resource-ocr", qos: .userInitiated)
+    private var ocrToken: UUID?
+    private var screenRevision = 0
+    private var ocrPass = 0
+    private var currentScreen: String?
     private let frameSlot = DispatchSemaphore(value: 1)
     private lazy var imageContext = CIContext(options: [.cacheIntermediates: false])
     private let logger = Logger(subsystem: "com.sirmaxen.BotyslawSkaner", category: "broadcast")
@@ -30,6 +35,10 @@ final class SampleHandler: RPBroadcastSampleHandler {
             mode = RecordingStore.mode()
             nextFrame = 0
             nextOcr = 0
+            ocrToken = nil
+            screenRevision = 0
+            ocrPass = 0
+            currentScreen = nil
             flow = nil
             battleReader = nil
             gameDetectionAnnounced = false
@@ -65,7 +74,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             }
             let now = ProcessInfo.processInfo.systemUptime
             guard now >= nextFrame else { return }
-            nextFrame = now + (mode == .resources ? 0.07 : 0.7)
+            nextFrame = now + (mode == .resources ? 0.035 : 0.7)
             autoreleasepool { analyze(pixels, orientation: orientation, now: now) }
         }
     }
@@ -85,8 +94,10 @@ final class SampleHandler: RPBroadcastSampleHandler {
             guard mode == .resources else { return }
             if let flow {
                 flow.finishInventory()
+                logInventoryDiagnostics(flow)
                 apply(flow.takeInventoryResults(), flow: flow, notify: false)
             }
+            ocrToken = nil
             capture.active = false
             capture.reviewCrops = reviewCrops
             persist()
@@ -125,7 +136,12 @@ final class SampleHandler: RPBroadcastSampleHandler {
         let flow = self.flow ?? GuidedRecordingFlow()
         self.flow = flow
         let proposals = flow.regions(width: Int32(width), height: Int32(height), pixels: argb, nowMillis: Int64(now * 1000))
+        logInventoryDiagnostics(flow)
         let inventories = flow.takeInventoryResults()
+        if currentScreen != flow.gameScreenName {
+            currentScreen = flow.gameScreenName
+            screenRevision += 1
+        }
         if flow.gameScreenDetected && lastLoggedScreen != flow.gameScreenName {
             lastLoggedScreen = flow.gameScreenName
             nextOcrSummary = 0
@@ -163,70 +179,83 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 if isList { nextListCrop = now + 0.75 }
             }
         }
-        guard now >= nextOcr, !proposals.isEmpty || flow.hasPendingRequiredCounters() else {
-            apply(inventories, flow: flow)
-            return
-        }
+        apply(inventories, flow: flow)
+        guard ocrToken == nil, now >= nextOcr, !proposals.isEmpty || flow.hasPendingRequiredCounters() else { return }
+
         nextOcr = now + 0.5
-        let regions = Dictionary(uniqueKeysWithValues: proposals.map { counter in
-            (counter.key, normalizedRegion(counter.region, width: width, height: height))
-        }.filter { $0.1.width > 0 && $0.1.height > 0 && CGRect(x: 0, y: 0, width: 1, height: 1).contains($0.1) })
+        ocrPass += 1
+        let enlarge = ocrPass.isMultiple(of: 2)
         let traceOcr = now >= nextOcrSummary
-        if traceOcr {
-            nextOcrSummary = now + 4
-            DiagnosticEvents.broadcast.record("scan.ocr_begin", regions.keys.sorted().joined(separator: ","))
+        if traceOcr { nextOcrSummary = now + 4 }
+        let work = proposals.compactMap { proposal -> (key: String, crop: CGImage)? in
+            let region = normalizedRegion(proposal.region, width: width, height: height)
+            guard let crop = counterImage(from: image, region: region, enlarge: enlarge) else { return nil }
+            return (proposal.key, crop)
         }
-        var readings: [String: String] = [:]
-        for key in regions.keys.sorted() {
-            guard let region = regions[key] else { continue }
-            autoreleasepool {
-                if traceOcr { DiagnosticEvents.broadcast.record("scan.ocr_crop_begin", key) }
-                let required = flow.canDeferCounter(key: key)
-                guard let crop = counterImage(from: image, region: region, enlarge: required) else {
-                    if traceOcr { DiagnosticEvents.broadcast.record("scan.ocr_crop_failed", key) }
-                    return
-                }
-                if traceOcr { DiagnosticEvents.broadcast.record("scan.ocr_request_begin", key) }
-                let text: String?
-                do {
-                    text = try VisionOcr.recognizeCounterInBroadcast(crop)
-                    if traceOcr {
-                        DiagnosticEvents.broadcast.record("scan.ocr_request_finished", key)
-                        DiagnosticEvents.broadcast.record(text == nil ? "scan.ocr_empty" : "scan.ocr_text_found", key)
+        if traceOcr {
+            DiagnosticEvents.broadcast.record("scan.ocr_begin", work.map { $0.key }.sorted().joined(separator: ","))
+        }
+        let token = UUID()
+        let revision = screenRevision
+        ocrToken = token
+        ocrQueue.async { [self] in
+            let readings = work.map { item -> (key: String, text: String?) in
+                autoreleasepool {
+                    if traceOcr { DiagnosticEvents.broadcast.record("scan.ocr_request_begin", item.key) }
+                    do {
+                        let text = try VisionOcr.recognizeCounterInBroadcast(item.crop)
+                        if traceOcr {
+                            DiagnosticEvents.broadcast.record("scan.ocr_request_finished", item.key)
+                            DiagnosticEvents.broadcast.record(text == nil ? "scan.ocr_empty" : "scan.ocr_text_found", item.key)
+                        }
+                        return (item.key, text)
+                    } catch {
+                        DiagnosticEvents.broadcast.record("scan.ocr_request_failed", item.key)
+                        return (item.key, nil)
                     }
-                } catch {
-                    DiagnosticEvents.broadcast.record("scan.ocr_request_failed", key)
-                    text = nil
                 }
-                if let text { readings[key] = text }
-                let usefulReading = text.map { flow.isCounterReadingUsable(key: key, text: $0) } ?? false
-                if traceOcr && text != nil && !usefulReading {
-                    DiagnosticEvents.broadcast.record("scan.ocr_text_unusable", key)
+            }
+            queue.async { [self] in
+                guard ocrToken == token else { return }
+                ocrToken = nil
+                guard screenRevision == revision, let flow = self.flow else { return }
+                var textByCounter: [String: String] = [:]
+                for (item, reading) in zip(work, readings) {
+                    let useful = reading.text.map { flow.isCounterReadingUsable(key: item.key, text: $0) } ?? false
+                    if let text = reading.text {
+                        if useful { textByCounter[item.key] = text }
+                        else if traceOcr { DiagnosticEvents.broadcast.record("scan.ocr_text_unusable", item.key) }
+                    }
+                    if reviewCrops[item.key] == nil || useful {
+                        if let crop = Self.reviewCrop(from: item.crop) { reviewCrops[item.key] = crop }
+                    }
                 }
-                if reviewCrops[key] == nil || usefulReading {
-                    if let data = Self.reviewCrop(from: crop) { reviewCrops[key] = data }
+                let confirmed = flow.observe(textByCounter: textByCounter)
+                let deferred = deferUnreadCounters(flow: flow, detectedRegions: Set(work.map { $0.key }))
+                apply(confirmed, flow: flow)
+                if deferred {
+                    capture.updatedAt = Date()
+                    persist()
                 }
             }
         }
-        if traceOcr {
-            DiagnosticEvents.broadcast.record("scan.ocr", "regions=\(regions.count), readings=\(readings.count)")
-        }
-        let confirmed = inventories + flow.observe(textByCounter: readings)
-        let deferred = deferUnreadCounters(flow: flow, detectedRegions: Set(regions.keys))
-        apply(confirmed, flow: flow)
-        if deferred {
-            capture.updatedAt = Date()
-            persist()
+    }
+
+    private func logInventoryDiagnostics(_ flow: GuidedRecordingFlow) {
+        for detail in flow.takeInventoryDiagnostics() {
+            DiagnosticEvents.broadcast.record("scan.inventory_summary", detail)
         }
     }
 
     private func deferUnreadCounters(flow: GuidedRecordingFlow, detectedRegions: Set<String>) -> Bool {
         var deferred = false
         for key in flow.countersDueForManualReview() {
-            var fields = capture.manualFields ?? []
-            fields.insert(key)
-            capture.manualFields = fields
-            if let suggestion = flow.deferCounter(key: key) {
+            if flow.requiresManualEntry(key: key) {
+                var fields = capture.manualFields ?? []
+                fields.insert(key)
+                capture.manualFields = fields
+            }
+            if let suggestion = flow.deferCounter(key: key), flow.requiresManualEntry(key: key) {
                 var suggestions = capture.suggestedValues ?? [:]
                 suggestions[key] = suggestion.value
                 capture.suggestedValues = suggestions
@@ -311,6 +340,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
             DiagnosticEvents.broadcast.record("scan.fields_confirmed", confirmed.map(\.key).sorted().joined(separator: ","))
         }
         for reading in confirmed {
+            capture.manualFields?.remove(reading.key)
+            capture.suggestedValues?.removeValue(forKey: reading.key)
             capture.values[reading.key] = reading.value
             if reading.abbreviated {
                 capture.abbreviated.insert(reading.key)

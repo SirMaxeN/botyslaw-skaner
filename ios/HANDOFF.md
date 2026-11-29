@@ -186,7 +186,7 @@ The first OCR pass after each detected screen change is logged.
 
 ## Manual review after OCR retries
 
-A required counter that remains unconfirmed after six read cycles on its
+A required counter that remains unconfirmed after ten read cycles on its
 recognized game screen is marked for manual entry. Cycles count even when no
 counter region is detected. The scan moves on and keeps its local crop when
 available.
@@ -199,11 +199,22 @@ The notification gate requires the temporary banner style. Resource OCR waits
 five seconds after Botyslaw posts an instruction so its banner can clear.
 Inventory frames continue to be sampled during the wait.
 
+## Resource scan timing
+
+The broadcast keeps one bounded fast Vision pass in flight on a separate
+queue from frame analysis. A result from an earlier screen is discarded.
+The tablet coin, gem, and ticket crops isolate the digits before OCR and
+require three matching reads. Returning to a counter screen reopens
+manual-review counters for another attempt. The technology step asks the
+player to open the tree, then announces completion after the vial attempts.
+
 ## Inventory guidance and resource review
 
 Each list gives one scrolling instruction: start at the top, scroll slowly,
 and hold the drag at the bottom. The session preserves a row-based estimate
-when the images contain enough evidence for one. List estimates and missing
+when the images contain enough evidence for one. Diagnostics record frame
+gaps and inferred rows. Low-confidence counts are left for manual entry.
+List estimates and missing
 required values are marked in red in Results. Confirmed counts and counters
 retain their crops too. If geometry fails on a recognized tablet screen, a
 reference rectangle supplies a review-only crop. Captures are kept locally.

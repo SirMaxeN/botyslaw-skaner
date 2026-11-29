@@ -99,7 +99,9 @@ class GameUiGeometryDetector(private val width: Int, private val height: Int, pr
             AutoScanStep.PET_LIST -> petsViewport().takeIf { kind == GameScreenKind.PETS }
             AutoScanStep.MOUNT_KEYS -> keys.takeIf { kind==GameScreenKind.MOUNTS }
             AutoScanStep.MOUNT_COST -> mountCost.takeIf { kind==GameScreenKind.MOUNTS }
-            AutoScanStep.SKILL_TICKETS -> ticket.takeIf { kind==GameScreenKind.SKILLS }
+            AutoScanStep.SKILL_TICKETS -> if (kind == GameScreenKind.SKILLS) {
+                if (compactTabletLayout) tabletWalletDigits(step) else ticket
+            } else null
             AutoScanStep.SKILL_COST -> skillCost.takeIf { kind==GameScreenKind.SKILLS }
             AutoScanStep.OPEN_SKILLS -> tabs?.takeIf { kind==GameScreenKind.SKILLS || kind==GameScreenKind.PETS || kind==GameScreenKind.TECHNOLOGY }?.let { tab(it,0) }
             AutoScanStep.OPEN_PETS -> tabs?.takeIf { kind==GameScreenKind.SKILLS || kind==GameScreenKind.PETS || kind==GameScreenKind.TECHNOLOGY }?.let { tab(it,1) }
@@ -109,6 +111,8 @@ class GameUiGeometryDetector(private val width: Int, private val height: Int, pr
             // Top-bar extras: icon + number (grey pill on the tabs screens, plain text on the home screen).
             AutoScanStep.COINS, AutoScanStep.GEMS, AutoScanStep.SHELLS, AutoScanStep.RED_VIALS, AutoScanStep.GREEN_VIALS ->
                 when {
+                    compactTabletLayout && kind == GameScreenKind.HOME &&
+                        (step == AutoScanStep.COINS || step == AutoScanStep.GEMS) -> tabletWalletDigits(step)
                     compactTabletLayout && kind == GameScreenKind.PETS && step == AutoScanStep.SHELLS ->
                         tabletTopBar(0)
                     compactTabletLayout && kind == GameScreenKind.TECHNOLOGY && step == AutoScanStep.RED_VIALS ->
@@ -136,8 +140,6 @@ class GameUiGeometryDetector(private val width: Int, private val height: Int, pr
         val bounds = when (screenKind()) {
             GameScreenKind.HOME -> when (step) {
                 AutoScanStep.HAMMERS -> PixelRegion(148, 390, 206, 410)
-                AutoScanStep.COINS -> PixelRegion(247, 7, 302, 29)
-                AutoScanStep.GEMS -> PixelRegion(301, 7, 354, 29)
                 else -> null
             }
             GameScreenKind.MOUNTS -> when (step) {
@@ -165,6 +167,25 @@ class GameUiGeometryDetector(private val width: Int, private val height: Int, pr
         } ?: return null
         return PixelRegion(bounds.left * width / 360, bounds.top * height / 480,
             bounds.right * width / 360, bounds.bottom * height / 480)
+    }
+
+    private fun tabletWalletDigits(step: AutoScanStep): PixelRegion? {
+        val search = when (step) {
+            AutoScanStep.COINS -> PixelRegion(266, 11, 298, 24)
+            AutoScanStep.GEMS -> PixelRegion(331, 11, 350, 24)
+            AutoScanStep.SKILL_TICKETS -> PixelRegion(26, 11, 51, 24)
+            else -> return null
+        }
+        val box = PixelRegion(search.left * width / 360, search.top * height / 480,
+            search.right * width / 360, search.bottom * height / 480)
+        val pillColorCount = if (step == AutoScanStep.SKILL_TICKETS) count(box, ::gray) else count(box) { color ->
+            val r = channel(color, 16)
+            val g = channel(color, 8)
+            val b = channel(color, 0)
+            r <= 30 && g in 40..105 && b <= 74 && g >= b + 12 && g >= r + 18
+        }
+        if (pillColorCount < box.width * box.height * .20 || !whiteGlyphs(box)) return null
+        return clamp(PixelRegion(box.left - 1, box.top - 1, box.right + 1, box.bottom + 1))
     }
 
     private fun tabletTopBar(index: Int): PixelRegion? {
