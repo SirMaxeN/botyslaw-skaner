@@ -173,6 +173,36 @@ class GuidedRecordingFlowTest {
         assertEquals(listOf(RecordingValue("pets", 17, true)), flow.takeInventoryResults())
     }
 
+    @Test fun incompleteMountListDoesNotSendPlayerBackAfterSkills() {
+        val directory = System.getenv("BOTYSLAW_IPAD_SCREEN_FIXTURES") ?: return
+        val flow = GuidedRecordingFlow()
+        listOf("hammers", "mount_keys", "mount_cost").forEach { flow.deferCounter(it) }
+        val (width, height, pixels) = loadTabletScreenshot(File(directory, "IMG_0332.PNG").path)
+        flow.regions(width, height, pixels, 100)
+        flow.deferCounter("skill_tickets")
+        flow.deferCounter("skill_cost_x5")
+        assertEquals(listOf("mounts"), flow.inventoryFieldsForManualReview())
+        assertTrue(flow.instruction().contains("zwierzaków"))
+    }
+
+    @Test fun petScreenWithoutAReadableGridGoesToManualReviewOnExit() {
+        val directory = System.getenv("BOTYSLAW_IPAD_SCREEN_FIXTURES") ?: return
+        val (width, height, pixels) = loadTabletScreenshot(File(directory, "IMG_0333.PNG").path)
+        val flow = GuidedRecordingFlow()
+        // Leave the screen chrome and wallet visible while removing the grid.
+        for (row in 35 until 228) for (column in 75 until 285) {
+            pixels[row * width + column] = 0xffffff
+        }
+        flow.regions(width, height, pixels, 100)
+        flow.regions(width, height, pixels, 180)
+        assertEquals("pets:locating_list", flow.inventoryStatus)
+        val next = loadTabletScreenshot(File(directory, "IMG_0334.PNG").path).third
+        flow.regions(width, height, next, 260)
+        flow.regions(width, height, next, 340)
+        assertEquals(listOf("pets"), flow.inventoryFieldsForManualReview())
+        assertTrue(flow.takeInventoryResults().isEmpty())
+    }
+
     private fun loadTabletScreenshot(path: String): Triple<Int, Int, IntArray> {
         val source = requireNotNull(ImageIO.read(File(path)))
         val width = 360

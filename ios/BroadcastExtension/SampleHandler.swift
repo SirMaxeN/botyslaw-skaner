@@ -14,6 +14,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var gameDetectionAnnounced = false
     private var receivedVideo = false
     private var lastLoggedScreen: String?
+    private var lastInventoryStatus: String?
     private var nextOcrSummary: TimeInterval = 0
     private var capture = ResourceCapture(instruction: "")
     private var nextFrame: TimeInterval = 0
@@ -33,6 +34,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             gameDetectionAnnounced = false
             receivedVideo = false
             lastLoggedScreen = nil
+            lastInventoryStatus = nil
             nextOcrSummary = 0
             battleResult = nil
             DiagnosticEvents.broadcast.record("broadcast.started", mode.rawValue)
@@ -127,6 +129,11 @@ final class SampleHandler: RPBroadcastSampleHandler {
             nextOcrSummary = 0
             DiagnosticEvents.broadcast.record("scan.game_screen", flow.gameScreenName)
         }
+        let inventoryStatus = flow.inventoryStatus
+        if inventoryStatus != lastInventoryStatus {
+            lastInventoryStatus = inventoryStatus
+            if let inventoryStatus { DiagnosticEvents.broadcast.record("scan.inventory_status", inventoryStatus) }
+        }
         if !gameDetectionAnnounced {
             guard flow.gameScreenDetected else { return }
             gameDetectionAnnounced = true
@@ -139,7 +146,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             return
         }
         guard now >= nextOcr, !proposals.isEmpty || flow.hasPendingRequiredCounters() else {
-            if !inventories.isEmpty { apply(inventories, flow: flow) }
+            apply(inventories, flow: flow)
             return
         }
         nextOcr = now + 0.5
@@ -271,7 +278,17 @@ final class SampleHandler: RPBroadcastSampleHandler {
 
     private func apply(_ confirmed: [RecordingValue], flow: GuidedRecordingFlow, notify: Bool = true) {
         let instruction = flow.instruction()
-        guard !confirmed.isEmpty || capture.instruction != instruction else { return }
+        let fields = capture.manualFields ?? []
+        var updatedFields = fields
+        for key in ["mounts", "pets"] { updatedFields.remove(key) }
+        updatedFields.formUnion(flow.inventoryFieldsForManualReview())
+        guard !confirmed.isEmpty || capture.instruction != instruction || updatedFields != fields else { return }
+        if updatedFields != fields {
+            capture.manualFields = updatedFields
+            for key in updatedFields.subtracting(fields).sorted() {
+                DiagnosticEvents.broadcast.record("scan.inventory_manual_review", key)
+            }
+        }
         if !confirmed.isEmpty {
             DiagnosticEvents.broadcast.record("scan.fields_confirmed", confirmed.map(\.key).sorted().joined(separator: ","))
         }

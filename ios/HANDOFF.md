@@ -193,6 +193,14 @@ available.
 The Results screen can offer an unconfirmed numeric candidate, which must be
 explicitly selected or replaced before submitting the results.
 
+## Inventory guidance
+
+Inventory instructions update independently of OCR. The broadcast logs list
+location, settling, scroll readiness, visible end, and manual review.
+After the skills step, an unresolved mount list is left for manual entry
+when its counters are already resolved. The player can revisit either list
+before stopping the broadcast to replace a manual field with a captured count.
+
 ## First launch: Discord pairing
 
 The timed supporter intro appears first. A fresh install then shows Discord

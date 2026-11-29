@@ -5,7 +5,7 @@ import kotlin.math.roundToInt
 
 /** Player opens the top of the list, scrolls slowly, and signals its end by leaving the screen. */
 internal class RecordingInventory(
-    val kind: GameScreenKind, private val key: String, private val baseCount: Int,
+    val kind: GameScreenKind, val key: String, private val baseCount: Int,
     private val width: Int, private val height: Int, private val region: PixelRegion, private val rowHeight: Int
 ) {
     private val session = ScrollAnalysisSession(5, rowHeight)
@@ -16,6 +16,12 @@ internal class RecordingInventory(
     private var endVisible = false
     var isSettling = true
         private set
+
+    val status: String get() = when {
+        endVisible -> "end_visible"
+        isSettling -> "settling"
+        else -> "ready_to_scroll"
+    }
 
     fun instruction(): String = when {
         endVisible -> "Wykryto koniec listy. Zamknij ją, żeby zapisać wynik."
