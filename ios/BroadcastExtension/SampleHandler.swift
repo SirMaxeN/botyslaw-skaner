@@ -12,6 +12,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var screenRevision = 0
     private var ocrPass = 0
     private var currentScreen: String?
+    private var nextScreenCheck: TimeInterval = 0
+    private var costDigits: CostDigitMemory?
     private let frameSlot = DispatchSemaphore(value: 1)
     private lazy var imageContext = CIContext(options: [.cacheIntermediates: false])
     private let logger = Logger(subsystem: "com.sirmaxen.BotyslawSkaner", category: "broadcast")
@@ -28,6 +30,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var battleReader: RecordingBattleReader?
     private var battleResult: BattleCapture?
     private var reviewCrops: [String: Data] = [:]
+    private var inventoryWriters: [String: InventoryClipWriter] = [:]
     private var nextListCrop: TimeInterval = 0
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
@@ -39,6 +42,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
             screenRevision = 0
             ocrPass = 0
             currentScreen = nil
+            nextScreenCheck = 0
+            costDigits = CostDigitMemory()
             flow = nil
             battleReader = nil
             gameDetectionAnnounced = false
@@ -51,11 +56,13 @@ final class SampleHandler: RPBroadcastSampleHandler {
             logger.info("ReplayKit broadcast started.")
             reviewCrops.removeAll()
             nextListCrop = 0
+            inventoryWriters.removeAll()
             if mode != .resources {
                 Notifier.shared.prompt("Przejdź do Forge Master i otwórz profil wybranej postaci.")
                 return
             }
             capture = ResourceCapture(sessionID: UUID(), instruction: "Przejdź do Forge Master i otwórz ekran główny gry.")
+            if let id = capture.sessionID { RecordingStore.removePreviousInventoryClips(keeping: id) }
             persist()
             promptResource(capture.instruction)
         }
@@ -64,6 +71,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with sampleBufferType: RPSampleBufferType) {
         guard sampleBufferType == .video, let pixels = CMSampleBufferGetImageBuffer(sampleBuffer),
               frameSlot.wait(timeout: .now()) == .success else { return }
+        let presentationTime = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
         let orientation = (CMGetAttachment(sampleBuffer, key: RPVideoSampleOrientationKey as CFString, attachmentModeOut: nil) as? NSNumber)?.int32Value ?? 1
         queue.async { [self] in
             defer { frameSlot.signal() }
@@ -74,8 +82,9 @@ final class SampleHandler: RPBroadcastSampleHandler {
             }
             let now = ProcessInfo.processInfo.systemUptime
             guard now >= nextFrame else { return }
-            nextFrame = now + (mode == .resources ? 0.035 : 0.7)
-            autoreleasepool { analyze(pixels, orientation: orientation, now: now) }
+            nextFrame = now + (mode == .resources ? 0.023 : 0.7)
+            autoreleasepool { analyze(pixels, orientation: orientation, now: now,
+                                        frameMillis: Int64((presentationTime.isFinite ? presentationTime : now) * 1000)) }
         }
     }
 
@@ -98,13 +107,19 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 apply(flow.takeInventoryResults(), flow: flow, notify: false)
             }
             ocrToken = nil
+            for (key, writer) in inventoryWriters {
+                writer.close()
+                DiagnosticEvents.broadcast.record("scan.inventory_clip_saved", "\(key):frames=\(writer.frames),largestGap=\(writer.largestGap)")
+                if writer.frames == 0 { capture.inventoryClips?.removeValue(forKey: key) }
+            }
+            inventoryWriters.removeAll()
             capture.active = false
             capture.reviewCrops = reviewCrops
             persist()
         }
     }
 
-    private func analyze(_ pixels: CVPixelBuffer, orientation: Int32, now: TimeInterval) {
+    private func analyze(_ pixels: CVPixelBuffer, orientation: Int32, now: TimeInterval, frameMillis: Int64) {
         let image = CIImage(cvPixelBuffer: pixels).oriented(forExifOrientation: orientation)
         let extent = image.extent
         guard extent.width > 0, extent.height >= extent.width else { return }
@@ -115,7 +130,13 @@ final class SampleHandler: RPBroadcastSampleHandler {
         let scale = 360 / extent.width
         let small = image.transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
             .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        guard let bitmap = imageContext.createCGImage(small, from: small.extent.integral) else { return }
+        let bounds = small.extent.integral
+        if let flow, now < nextScreenCheck, let region = flow.inventorySamplingRegion(),
+           sampleInventory(small, bounds: bounds, region: region, flow: flow, now: now, frameMillis: frameMillis) {
+            return
+        }
+        nextScreenCheck = now + 0.25
+        guard let bitmap = imageContext.createCGImage(small, from: bounds) else { return }
         let width = bitmap.width
         let height = bitmap.height
         let argb = KotlinIntArray(size: Int32(width * height))
@@ -133,9 +154,12 @@ final class SampleHandler: RPBroadcastSampleHandler {
             let rgb = Int32(bytes[offset]) << 16 | Int32(bytes[offset + 1]) << 8 | Int32(bytes[offset + 2])
             argb.set(index: Int32(index), value: rgb | Int32(bitPattern: 0xff000000))
         }
-        let flow = self.flow ?? GuidedRecordingFlow()
+        let flow = self.flow ?? GuidedRecordingFlow(deferInventoryCounting: true)
         self.flow = flow
         let proposals = flow.regions(width: Int32(width), height: Int32(height), pixels: argb, nowMillis: Int64(now * 1000))
+        if let region = flow.inventorySamplingRegion() {
+            _ = sampleInventory(small, bounds: bounds, region: region, flow: flow, now: now, frameMillis: frameMillis)
+        }
         logInventoryDiagnostics(flow)
         let inventories = flow.takeInventoryResults()
         if currentScreen != flow.gameScreenName {
@@ -198,12 +222,15 @@ final class SampleHandler: RPBroadcastSampleHandler {
         let token = UUID()
         let revision = screenRevision
         ocrToken = token
+        let digitMemory = costDigits
         ocrQueue.async { [self] in
             let readings = work.map { item -> (key: String, text: String?) in
                 autoreleasepool {
                     if traceOcr { DiagnosticEvents.broadcast.record("scan.ocr_request_begin", item.key) }
                     do {
-                        let text = try VisionOcr.recognizeCounterInBroadcast(item.crop)
+                        let isCost = item.key == "mount_cost" || item.key == "skill_cost_x5"
+                        let shape = isCost ? digitMemory?.recognize(item.crop, key: item.key) : nil
+                        let text = try shape ?? VisionOcr.recognizeCounterInBroadcast(item.crop)
                         if traceOcr {
                             DiagnosticEvents.broadcast.record("scan.ocr_request_finished", item.key)
                             DiagnosticEvents.broadcast.record(text == nil ? "scan.ocr_empty" : "scan.ocr_text_found", item.key)
@@ -239,6 +266,53 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 }
             }
         }
+    }
+
+    private func sampleInventory(_ image: CIImage, bounds: CGRect, region: PixelRegion,
+                                 flow: GuidedRecordingFlow, now: TimeInterval, frameMillis: Int64) -> Bool {
+        let width = Int(region.right - region.left)
+        let height = Int(region.bottom - region.top)
+        guard width > 0, height > 0, width <= Int(bounds.width), height <= Int(bounds.height) else { return false }
+        let rect = CGRect(x: bounds.minX + CGFloat(region.left), y: bounds.maxY - CGFloat(region.bottom),
+                          width: CGFloat(width), height: CGFloat(height))
+        guard bounds.contains(rect), let bitmap = imageContext.createCGImage(image, from: rect) else { return false }
+        var rgba = [UInt8](repeating: 0, count: width * height * 4)
+        let rendered = rgba.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
+            else { return false }
+            context.draw(bitmap, in: CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
+            return true
+        }
+        guard rendered else { return false }
+        let pixels = KotlinByteArray(size: Int32(width * height))
+        var grayscale = Data(count: width * height)
+        for index in 0..<(width * height) {
+            let offset = index * 4
+            let red = Int(rgba[offset]) * 299
+            let green = Int(rgba[offset + 1]) * 587
+            let blue = Int(rgba[offset + 2]) * 114
+            let intensity = UInt8((red + green + blue) / 1000)
+            grayscale[index] = intensity
+            pixels.set(index: Int32(index), value: Int8(bitPattern: intensity))
+        }
+        if let clip = flow.inventoryClip(), let id = capture.sessionID {
+            if inventoryWriters[clip.key] == nil, capture.inventoryClips?[clip.key] == nil {
+                do {
+                    let metadata = InventoryClip(width: width, height: height, pitch: clip.pitch)
+                    inventoryWriters[clip.key] = try InventoryClipWriter(session: id, key: clip.key, clip: metadata)
+                    var clips = capture.inventoryClips ?? [:]
+                    clips[clip.key] = metadata
+                    capture.inventoryClips = clips
+                } catch {
+                    DiagnosticEvents.broadcast.record("scan.inventory_clip_open_failed", clip.key)
+                }
+            }
+            inventoryWriters[clip.key]?.append(grayscale, millis: frameMillis)
+        }
+        flow.offerInventoryPixels(pixels: pixels, nowMillis: Int64(now * 1000))
+        return true
     }
 
     private func logInventoryDiagnostics(_ flow: GuidedRecordingFlow) {

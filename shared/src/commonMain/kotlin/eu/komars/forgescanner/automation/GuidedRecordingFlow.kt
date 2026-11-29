@@ -10,7 +10,7 @@ data class RecordingCounter(val key: String, val region: PixelRegion)
 data class RecordingValue(val key: String, val value: Long, val abbreviated: Boolean, val abbreviatedSource: String? = null)
 
 /** Read-only resource capture. The player controls game navigation; the UI reviews values before sync. */
-class GuidedRecordingFlow {
+class GuidedRecordingFlow(private val deferInventoryCounting: Boolean = false) {
     private data class Field(val key: String, val step: AutoScanStep)
 
     private val fields = mapOf(
@@ -71,11 +71,13 @@ class GuidedRecordingFlow {
     private val inventories = mutableListOf<RecordingValue>()
     private val inventoryDiagnostics = mutableListOf<String>()
     private var technologyFinished = false
+    private val recordedInventories = mutableSetOf<String>()
     private val inventoryReview = mutableSetOf<String>()
     val inventoryStatus: String? get() = inventoryKey(previousScreen)?.let { key ->
         val current = inventory?.takeIf { it.kind == previousScreen }
         when {
             key in accepted -> "$key:count_saved"
+            key in recordedInventories -> "$key:clip_recorded"
             current != null -> "$key:${current.status}"
             key in inventoryReview -> "$key:manual_review"
             else -> "$key:locating_list"
@@ -92,6 +94,19 @@ class GuidedRecordingFlow {
 
     private fun mountCountersResolved(): Boolean = resolved("mount_keys") && resolved("mount_cost")
 
+    fun inventorySamplingRegion(): PixelRegion? =
+        inventory?.takeIf { it.kind == previousScreen && !it.endVisible }?.region
+
+    fun inventoryClip(): RecordingInventoryClip? = inventory?.takeIf { it.kind == previousScreen }?.let {
+        RecordingInventoryClip(it.key, it.region.width, it.region.height, it.pitch)
+    }
+
+    fun offerInventoryPixels(pixels: ByteArray, nowMillis: Long) {
+        val current = inventory ?: return
+        if (pixels.size != current.region.width * current.region.height) return
+        current.offerCrop(pixels, nowMillis)
+    }
+
     fun takeInventoryResults(): List<RecordingValue> = inventories.toList().also { inventories.clear() }
 
     fun inventoryFieldsForManualReview(): List<String> = inventoryReview.toList()
@@ -103,6 +118,10 @@ class GuidedRecordingFlow {
 
     private fun finishCurrentInventory(): RecordingValue? {
         val current = inventory ?: return null
+        if (deferInventoryCounting) {
+            recordedInventories.add(current.key)
+            return null
+        }
         val value = current.finish()
         current.diagnostic?.let(inventoryDiagnostics::add)
         return value
@@ -113,7 +132,7 @@ class GuidedRecordingFlow {
         if (value != null) {
             saveInventoryValue(value)
         } else if (inventoryScreenFrames >= 2) {
-            inventoryKey(inventoryScreen)?.takeIf { it !in accepted }?.let(inventoryReview::add)
+            inventoryKey(inventoryScreen)?.takeIf { it !in accepted && it !in recordedInventories }?.let(inventoryReview::add)
         }
         inventory = null
         inventoryScreen = null
@@ -136,22 +155,22 @@ class GuidedRecordingFlow {
         }
         previousScreen = kind
         if (nowMillis > 0) {
-            if (inventoryScreen != null && inventoryScreen != kind) {
+            if (inventoryScreen != null && inventoryScreen != kind && kind != GameScreenKind.UNKNOWN) {
                 outsideInventory++
                 if (outsideInventory >= 2) finishInventory()
             } else {
                 outsideInventory = 0
             }
             val key = inventoryKey(kind)
-            if (key != null && key !in accepted && (inventoryScreen == null || inventoryScreen == kind)) {
+            if (key != null && key !in accepted && key !in recordedInventories && (inventoryScreen == null || inventoryScreen == kind)) {
                 if (inventoryScreen == null) inventoryScreenSince = nowMillis
                 inventoryScreen = kind
                 inventoryScreenFrames++
                 if (inventory == null && !inventoryReviewThisVisit) {
-                    inventory = RecordingInventory.begin(kind, detector, width, height, pixels)
+                    inventory = RecordingInventory.begin(kind, detector, width, height, pixels, !deferInventoryCounting)
                 }
             }
-            inventory?.takeIf { it.kind == kind }?.offer(width, height, pixels, nowMillis)
+            if (!deferInventoryCounting) inventory?.takeIf { it.kind == kind }?.offer(width, height, pixels, nowMillis)
             if (key != null && inventoryScreen == kind && !inventoryReviewThisVisit &&
                 (kind != GameScreenKind.MOUNTS || mountCountersResolved())) {
                 finishListIfReady(key, nowMillis)
@@ -244,12 +263,12 @@ class GuidedRecordingFlow {
             val value = finishCurrentInventory()
             if (value != null) {
                 saveInventoryValue(value)
-            } else {
+            } else if (key !in recordedInventories) {
                 inventoryReview.add(key)
                 inventoryReviewThisVisit = true
             }
             inventory = null
-        } else if (inventory == null && key !in accepted && nowMillis - inventoryScreenSince >= INVENTORY_LAYOUT_TIMEOUT_MILLIS) {
+        } else if (inventory == null && key !in accepted && key !in recordedInventories && nowMillis - inventoryScreenSince >= INVENTORY_LAYOUT_TIMEOUT_MILLIS) {
             inventoryReview.add(key)
             inventoryReviewThisVisit = true
         }
@@ -257,14 +276,14 @@ class GuidedRecordingFlow {
 
     private fun reviewSkippedMountList() {
         if (previousScreen == GameScreenKind.SKILLS && mountCountersResolved() &&
-            resolved("skill_tickets") && resolved("skill_cost_x5") && "mounts" !in accepted &&
+            resolved("skill_tickets") && resolved("skill_cost_x5") && "mounts" !in accepted && "mounts" !in recordedInventories &&
             inventory?.kind != GameScreenKind.MOUNTS) {
             inventoryReview.add("mounts")
         }
     }
 
     fun instruction(): String {
-        val listsResolved = listOf("mounts", "pets").all { it in accepted || it in inventoryReview }
+        val listsResolved = listOf("mounts", "pets").all { it in accepted || it in inventoryReview || it in recordedInventories }
         if (listsResolved && REQUIRED_COUNTERS.all(::resolved) &&
             previousScreen == GameScreenKind.TECHNOLOGY &&
             TECHNOLOGY_COUNTERS.all { it in accepted || it in deferredOnScreen }) {
@@ -273,13 +292,13 @@ class GuidedRecordingFlow {
         return guidedInventory?.instruction() ?: when {
             !resolved("hammers") -> "Otwórz ekran główny gry i pokaż licznik młotków."
             !mountCountersResolved() -> "Otwórz przyzywanie wierzchowców i pokaż klucze oraz koszt x1."
-            previousScreen == GameScreenKind.MOUNTS && "mounts" in accepted ->
+            previousScreen == GameScreenKind.MOUNTS && ("mounts" in accepted || "mounts" in recordedInventories) ->
                 "Koniec listy wierzchowców. Zamknij ją i otwórz umiejętności."
             previousScreen == GameScreenKind.MOUNTS && inventoryReviewThisVisit ->
                 "Zamknij listę i otwórz umiejętności."
             !resolved("skill_tickets") || !resolved("skill_cost_x5") -> "Otwórz umiejętności i pokaż bilety oraz koszt x5."
-            "mounts" !in accepted && "mounts" !in inventoryReview -> "Otwórz górę listy wierzchowców i powoli przewiń do końca."
-            "pets" !in accepted && "pets" !in inventoryReview -> "Otwórz górę listy zwierzaków lub jajek."
+            "mounts" !in accepted && "mounts" !in inventoryReview && "mounts" !in recordedInventories -> "Otwórz górę listy wierzchowców i powoli przewiń do końca."
+            "pets" !in accepted && "pets" !in inventoryReview && "pets" !in recordedInventories -> "Otwórz górę listy zwierzaków lub jajek."
             technologyFinished -> "To już wszystko. Wróć do Botysława i zakończ transmisję."
             else -> "Otwórz Drzewo technologii."
         }

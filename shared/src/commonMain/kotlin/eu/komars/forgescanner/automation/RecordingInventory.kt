@@ -6,10 +6,12 @@ import kotlin.math.roundToInt
 /** Tracks the list from the top and uses the held final rows to refine the estimate. */
 internal class RecordingInventory(
     val kind: GameScreenKind, val key: String, private val baseCount: Int,
-    private val width: Int, private val height: Int, private val region: PixelRegion, private val rowHeight: Int
+    private val width: Int, private val height: Int, val region: PixelRegion, private val rowHeight: Int, val pitch: Double = rowHeight.toDouble(),
+    private val countFrames: Boolean = true
 ) {
     private val session = ScrollAnalysisSession(5, rowHeight, allowEstimation = true)
     private val end = InventoryEndDetector()
+    private val dense = if (kind == GameScreenKind.PETS) DenseInventoryMotion(pitch) else null
     private val matcher = ScrollSequenceAnalyzer()
     private var settledReference: GrayScrollFrame? = null
     private var firstFrame: GrayScrollFrame? = null
@@ -17,6 +19,7 @@ internal class RecordingInventory(
     var diagnostic: String? = null
         private set
     private var stillSinceMillis = 0L
+    private var nextEndCheckMillis = 0L
     var endVisible = false
         private set
     var isSettling = true
@@ -35,14 +38,24 @@ internal class RecordingInventory(
 
     fun offer(w: Int, h: Int, pixels: IntArray, nowMillis: Long) {
         if (w != width || h != height) return
-        val frame = GrayScrollFrame(region.width, region.height, ByteArray(region.width * region.height) { index ->
+        offerCrop(ByteArray(region.width * region.height) { index ->
             gray(pixels[(region.top + index / region.width) * w + region.left + index % region.width])
-        }, timestampNanos = nowMillis * 1_000_000)
-        if (firstFrame == null) firstFrame = frame
-        latestFrame = frame
-        session.offer(frame)
+        }, nowMillis)
+    }
+
+    fun offerCrop(pixels: ByteArray, nowMillis: Long) {
+        val frame = GrayScrollFrame(region.width, region.height, pixels, timestampNanos = nowMillis * 1_000_000)
+        if (countFrames) {
+            if (firstFrame == null) firstFrame = frame
+            latestFrame = frame
+            if (dense?.hasLongTravel != true) session.offer(frame)
+            dense?.offer(frame)
+        }
+        if ((!countFrames || dense?.hasLongTravel == true) && nowMillis < nextEndCheckMillis) return
+        nextEndCheckMillis = nowMillis + 100
         val endStatus = end.observe(frame, rowHeight, nowMillis)
         endVisible = endStatus == InventoryEndDetector.Status.VISIBLE_END
+        if (!countFrames) return
         val reference = settledReference
         if (reference == null || !matcher.repeatedCapture(reference, frame)) {
             settledReference = frame
@@ -52,6 +65,10 @@ internal class RecordingInventory(
     }
 
     fun finish(): RecordingValue? {
+        dense?.estimate()?.let { count ->
+            diagnostic = "$key:${dense.diagnostic},end=$endVisible"
+            return RecordingValue(key, count - baseCount, true)
+        }
         val result = session.finish()
         diagnostic = "$key:frames=${result.frames},gap=${result.largestGapMillis},uncertain=${result.uncertainFrames},inferred=${result.inferredRows},lowConfidence=${result.lowConfidence},end=$endVisible"
         val first = firstFrame
@@ -62,6 +79,8 @@ internal class RecordingInventory(
             visibleCells.observe(last, 0.0)
             if (visibleCells.count == 1L && visibleCells.lastOccupiedRow == 0) return RecordingValue(key, 0, false)
         }
+        dense?.let { diagnostic += ",${it.diagnostic}" }
+        if (dense?.hasLongTravel == true) return null
         val estimate = result.approximate || result.failureFrame != null || !endVisible
         val count = result.count - baseCount
         if (result.lowConfidence || count < 0 || (count == 0L && estimate)) return null
@@ -76,7 +95,7 @@ internal class RecordingInventory(
             return ((red * 299 + green * 587 + blue * 114) / 1000).toByte()
         }
 
-        fun begin(kind: GameScreenKind, detector: GameUiGeometryDetector, width: Int, height: Int, pixels: IntArray): RecordingInventory? {
+        fun begin(kind: GameScreenKind, detector: GameUiGeometryDetector, width: Int, height: Int, pixels: IntArray, countFrames: Boolean): RecordingInventory? {
             val target = when (kind) {
                 GameScreenKind.MOUNTS -> Triple(AutoScanStep.MOUNT_LIST, "mounts", 1)
                 GameScreenKind.PETS -> Triple(AutoScanStep.PET_LIST, "pets", 3)
@@ -87,7 +106,7 @@ internal class RecordingInventory(
             val grid = GridGeometryDetector().detect(frame, rough, compactViewport = detector.compactTabletLayout) ?: return null
             val region = PixelRegion(grid.region.left, rough.top, grid.region.right, minOf(rough.bottom, grid.region.bottom))
             if (region.width < 20 || region.height < 16) return null
-            return RecordingInventory(kind, target.second, target.third, width, height, region, grid.rowHeight.roundToInt().coerceAtLeast(8))
+            return RecordingInventory(kind, target.second, target.third, width, height, region, grid.rowHeight.roundToInt().coerceAtLeast(8), grid.rowHeight, countFrames)
         }
     }
 }

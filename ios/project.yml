@@ -20,7 +20,11 @@ targets:
   BotyslawSkaner:
     type: application
     platform: iOS
-    sources: [BotyslawSkaner, Shared]
+    sources:
+      - BotyslawSkaner
+      - Shared
+      - path: ../app/src/main/assets/game_digits_v1.txt
+        buildPhase: resources
     info:
       path: BotyslawSkaner/Info.plist
       properties:
@@ -51,6 +55,8 @@ targets:
       - BroadcastExtension
       - path: Shared
         excludes: [SyncClient.swift]
+      - path: ../app/src/main/assets/game_digits_v1.txt
+        buildPhase: resources
     info:
       path: BroadcastExtension/Info.plist
       properties:

@@ -6,6 +6,7 @@ import java.awt.RenderingHints
 import java.awt.image.BufferedImage
 import java.io.File
 import javax.imageio.ImageIO
+import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -225,6 +226,122 @@ class GuidedRecordingFlowTest {
         flow.regions(width, height, next, 340)
         assertEquals(listOf("pets"), flow.inventoryFieldsForManualReview())
         assertTrue(flow.takeInventoryResults().isEmpty())
+    }
+
+    @Test fun readsAndLearnsSummonCostsWithTheActualMultiplier() {
+        val directory = System.getenv("BOTYSLAW_IPAD_SCREEN_FIXTURES") ?: return
+        val font = File("../app/src/main/assets/game_digits_v1.txt").readText()
+        val reader = RecordingCostReader(font, "")
+        fun verify(filename: String, step: AutoScanStep, key: String, otherCost: String, expected: Long) {
+            val file = File(directory, filename)
+            val original = ImageIO.read(file)
+            val (width, height, pixels) = loadTabletScreenshot(file.path)
+            val detector = eu.komars.forgescanner.model.GameUiGeometryDetector(width, height, pixels, allowTabletAspect = true)
+            val box = requireNotNull(detector.detect(step)).region
+            val x = box.left * original.width / width
+            val y = box.top * original.height / height
+            val w = box.right * original.width / width - x
+            val h = box.bottom * original.height / height - y
+            val crop = original.getRGB(x, y, w, h, null, 0, w)
+            assertEquals(expected.toString(), reader.read(key, w, h, crop)?.substringAfterLast('\n'))
+            assertEquals(null, reader.read(otherCost, w, h, crop))
+            val stored = requireNotNull(reader.learn(key, w, h, crop, expected))
+            val reloaded = RecordingCostReader(font, stored)
+            assertEquals(reader.read(key, w, h, crop), reloaded.read(key, w, h, crop))
+        }
+        verify("IMG_0331.PNG", AutoScanStep.MOUNT_COST, "mount_cost", "skill_cost_x5", 49)
+        verify("IMG_0332.PNG", AutoScanStep.SKILL_COST, "skill_cost_x5", "mount_cost", 188)
+    }
+
+    @Test fun tracksTheRecordedPetListAcrossTheControlCenterAtNormalAndFasterSpeeds() {
+        val file = System.getenv("BOTYSLAW_IPAD_PETS_RGB")?.let(::File) ?: return
+        for (speed in listOf(0.5, 0.75, 1.0, 1.25, 1.5, 2.0)) {
+            val result = replayRecordedPetList(file, speed)
+            println("Pet replay speed=$speed count=${result.value}")
+            assertTrue(result.abbreviated)
+            if (speed in 1.0..1.5) {
+                assertTrue(result.value in 552..572, "$speed×: expected ±10 of the Android reference, got $result")
+            }
+        }
+    }
+
+    @Test fun recordsAShortMountListAndReplaysItAsZeroMergeableMounts() {
+        val directory = System.getenv("BOTYSLAW_IPAD_SCREEN_FIXTURES") ?: return
+        val (width, height, pixels) = loadTabletScreenshot(File(directory, "IMG_0331.PNG").path)
+        val flow = GuidedRecordingFlow(deferInventoryCounting = true)
+        listOf("hammers", "mount_keys", "mount_cost").forEach { flow.deferCounter(it) }
+        flow.regions(width, height, pixels, 100)
+        val region = requireNotNull(flow.inventorySamplingRegion())
+        val clip = requireNotNull(flow.inventoryClip())
+        val gray = ByteArray(region.width * region.height) { i ->
+            val color = pixels[(region.top + i / region.width) * width + region.left + i % region.width]
+            (((color shr 16 and 255) * 299 + (color shr 8 and 255) * 587 + (color and 255) * 114) / 1000).toByte()
+        }
+        val times = listOf(100L, 400L, 700L, 1000L, 1300L)
+        times.forEach { flow.offerInventoryPixels(gray, it) }
+        flow.regions(width, height, pixels, 1400)
+        assertEquals("mounts:clip_recorded", flow.inventoryStatus)
+        assertTrue(flow.instruction().contains("otwórz umiejętności"))
+        assertTrue(flow.takeInventoryResults().isEmpty())
+
+        val replay = RecordingInventoryReplay(clip)
+        times.forEach { replay.offer(gray, it) }
+        assertEquals(RecordingValue("mounts", 0, false), replay.finish())
+    }
+
+    private fun replayRecordedPetList(file: File, speed: Double): RecordingValue {
+        val width = 360
+        val height = 480
+        val input = ByteArray(width * height * 3)
+        val pixels = IntArray(width * height)
+        val flow = GuidedRecordingFlow(deferInventoryCounting = true)
+        val frameRate = 57.05023290948
+        var frame = 0
+        var nextFrame = 0.0
+        var nextScreenCheck = 0L
+        var metadata: RecordingInventoryClip? = null
+        val records = mutableListOf<Pair<Long, ByteArray>>()
+        var savedBeforeControlCenter = false
+        file.inputStream().buffered().use { stream ->
+            while (stream.readNBytes(input, 0, input.size) == input.size) {
+                val index = frame++
+                if (index < nextFrame.roundToInt()) continue
+                nextFrame += 2 * speed
+                val time = (index * 1000 / frameRate / speed).roundToInt().toLong() + 1
+                if (flow.inventorySamplingRegion() == null || time >= nextScreenCheck) {
+                    for (i in pixels.indices) {
+                        val offset = i * 3
+                        val red = input[offset].toInt() and 255
+                        val green = input[offset + 1].toInt() and 255
+                        val blue = input[offset + 2].toInt() and 255
+                        pixels[i] = (red shl 16) or (green shl 8) or blue
+                    }
+                    flow.regions(width, height, pixels, time)
+                    nextScreenCheck = time + 250
+                }
+                val region = flow.inventorySamplingRegion()
+                val clip = flow.inventoryClip()
+                if (region != null && clip != null) {
+                    val gray = ByteArray(region.width * region.height) { i ->
+                        val offset = ((region.top + i / region.width) * width + region.left + i % region.width) * 3
+                        val red = input[offset].toInt() and 255
+                        val green = input[offset + 1].toInt() and 255
+                        val blue = input[offset + 2].toInt() and 255
+                        ((red * 299 + green * 587 + blue * 114) / 1000).toByte()
+                    }
+                    metadata = metadata ?: clip
+                    records.add(time to gray)
+                    flow.offerInventoryPixels(gray, time)
+                }
+                if (index < 170 && flow.inventoryStatus == "pets:clip_recorded") savedBeforeControlCenter = true
+                assertTrue(flow.takeInventoryResults().isEmpty())
+            }
+        }
+        flow.finishInventory()
+        assertTrue(!savedBeforeControlCenter)
+        val replay = RecordingInventoryReplay(requireNotNull(metadata))
+        records.forEach { (millis, pixels) -> replay.offer(pixels, millis) }
+        return requireNotNull(replay.finish()) { replay.diagnostic ?: "No crop captured" }
     }
 
     private fun loadTabletScreenshot(path: String): Triple<Int, Int, IntArray> {

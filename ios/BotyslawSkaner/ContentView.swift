@@ -29,6 +29,7 @@ struct ContentView: View {
     @State private var capture: ResourceCapture?
     @State private var resourceScreenCaptured = UIScreen.main.isCaptured
     @State private var showResourceResults = false
+    @State private var analyzingInventorySession: UUID?
     @AppStorage("last-opened-resource-session") private var lastOpenedResourceSession = ""
     @State private var reviewedFields: Set<String> = []
     @State private var entries: [String: String] = [:]
@@ -210,8 +211,12 @@ struct ContentView: View {
             Text("Odczyt ekranu gry").font(.headline)
             Text("Otwórz Forge Master w pionie. Pokaż ekran główny, następnie wierzchowce, umiejętności i zwierzaki. Przewijaj powoli z nakładającymi się rzędami. Drzewo technologii służy do odczytu fiolek.")
                 .foregroundStyle(ScannerAppearance.muted)
-            BroadcastControls()
-            if let capture {
+            BroadcastControls().disabled(analyzingInventorySession != nil)
+            if analyzingInventorySession != nil {
+                ProgressView("Liczenie zwierzaków i wierzchowców…")
+                    .tint(ScannerAppearance.accent)
+                    .foregroundStyle(ScannerAppearance.muted)
+            } else if let capture {
                 Text(capture.active
                      ? (resourceScreenCaptured ? capture.instruction : "Poprzednia transmisja jest nieaktywna. Rozpocznij nową, aby ponowić odczyt.")
                      : "Transmisja zakończona. Sprawdź odczyt w wynikach.")
@@ -219,6 +224,7 @@ struct ContentView: View {
             }
             Button("Wyniki") { showResourceResults = true }
                 .buttonStyle(ScannerButtonStyle())
+                .disabled(analyzingInventorySession != nil)
             ScannerBackButton()
             SupportFooter()
         }
@@ -378,12 +384,56 @@ struct ContentView: View {
 
     private func reloadCapture() {
         guard let latest = RecordingStore.load() else { return }
+        if !latest.active, let id = latest.sessionID, let clips = latest.inventoryClips, !clips.isEmpty {
+            analyzeInventory(latest, session: id, clips: clips)
+            return
+        }
+        guard latest.updatedAt != capture?.updatedAt || latest.active != capture?.active else { return }
+        acceptCapture(latest)
+    }
+
+    private func analyzeInventory(_ latest: ResourceCapture, session: UUID, clips: [String: InventoryClip]) {
+        guard analyzingInventorySession == nil, !resourceScreenCaptured else { return }
+        analyzingInventorySession = session
+        DiagnosticEvents.app.record("scan.inventory_replay_started", clips.keys.sorted().joined(separator: ","))
+        Task { @MainActor in
+            let completed = await Task.detached(priority: .userInitiated) {
+                var result = latest
+                for (key, clip) in clips {
+                    do {
+                        if let reading = try clip.replay(session: session, key: key) {
+                            result.values[key] = reading.value
+                            if reading.abbreviated { result.abbreviated.insert(key) }
+                            continue
+                        }
+                    } catch {
+                        DiagnosticEvents.app.record("scan.inventory_replay_failed", key)
+                    }
+                    var fields = result.manualFields ?? []
+                    fields.insert(key)
+                    result.manualFields = fields
+                }
+                result.inventoryClips = nil
+                return result
+            }.value
+            analyzingInventorySession = nil
+            guard let current = RecordingStore.load(), current.sessionID == session, !current.active else { return }
+            do {
+                try RecordingStore.save(completed)
+                RecordingStore.removeInventoryClips(for: session)
+            } catch {
+                DiagnosticEvents.app.record("scan.inventory_result_save_failed")
+            }
+            acceptCapture(completed)
+        }
+    }
+
+    private func acceptCapture(_ latest: ResourceCapture) {
         if !latest.active {
             let diagnostic = ResourceDiagnostic(values: latest.values, uncertain: latest.abbreviated.sorted(),
                                                 observedAt: latest.updatedAt)
             Task { await SyncClient.shared.uploadDiagnostic(diagnostic, mode: .resources, observedAt: latest.updatedAt) }
         }
-        guard latest.updatedAt != capture?.updatedAt || latest.active != capture?.active else { return }
         DiagnosticEvents.app.record("scan.capture_loaded", latest.active ? "active" : "finished")
         capture = latest
         reviewedFields.removeAll()
@@ -445,6 +495,15 @@ struct ContentView: View {
             defer { busy = false }
             do {
                 try await SyncClient.shared.sendResources(submission.values, requestID: submission.id, observedAt: submission.observedAt)
+                let costs = ResourceInput.fields.filter { $0.isCost && reviewedFields.contains($0.id) }
+                if !costs.isEmpty {
+                    let memory = CostDigitMemory()
+                    for field in costs {
+                        guard let data = capture.reviewCrops?[field.id], let crop = UIImage(data: data)?.cgImage,
+                              let value = submission.values[field.id] else { continue }
+                        memory.learn(crop, key: field.id, value: value)
+                    }
+                }
                 sent = true
                 DiagnosticEvents.app.record("resources.sent")
                 message = "Zapisano zasoby na Discordzie."

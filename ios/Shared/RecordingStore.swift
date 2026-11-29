@@ -8,6 +8,7 @@ struct ResourceCapture: Codable {
     var reviewCrops: [String: Data]? = nil
     var manualFields: Set<String>? = nil
     var suggestedValues: [String: Int64]? = nil
+    var inventoryClips: [String: InventoryClip]? = nil
     var instruction: String
     var active = true
     var updatedAt = Date()
@@ -33,6 +34,29 @@ enum RecordingStore {
         return container.appendingPathComponent(filename)
     }
 
+    static func inventoryClipURL(session: UUID, key: String) throws -> URL {
+        guard key == "mounts" || key == "pets" else { throw CocoaError(.fileWriteInvalidFileName) }
+        return try location("inventory-\(session.uuidString)-\(key).frames")
+    }
+
+    static func removePreviousInventoryClips(keeping session: UUID) {
+        guard let folder = try? location().deletingLastPathComponent(),
+              let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        else { return }
+        for file in files where file.lastPathComponent.hasPrefix("inventory-") &&
+            file.pathExtension == "frames" && !file.lastPathComponent.contains(session.uuidString) {
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
+
+    static func removeInventoryClips(for session: UUID) {
+        for key in ["mounts", "pets"] {
+            if let url = try? inventoryClipURL(session: session, key: key) {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+    }
+
     static var defaults: UserDefaults? { UserDefaults(suiteName: group) }
 
     @discardableResult
@@ -53,6 +77,15 @@ enum RecordingStore {
     static func loadBattle(_ mode: RecordingMode) -> BattleCapture? {
         guard let url = try? location("battle-\(mode.rawValue).json"), let data = try? Data(contentsOf: url) else { return nil }
         return try? JSONDecoder().decode(BattleCapture.self, from: data)
+    }
+
+    static func loadCostDigits() -> String {
+        guard let url = try? location("cost-digits.txt") else { return "" }
+        return (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+    }
+
+    static func saveCostDigits(_ samples: String) throws {
+        try samples.write(to: location("cost-digits.txt"), atomically: true, encoding: .utf8)
     }
 
     static func save(_ capture: ResourceCapture) throws {

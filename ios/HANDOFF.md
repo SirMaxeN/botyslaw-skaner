@@ -208,6 +208,26 @@ require three matching reads. Returning to a counter screen reopens
 manual-review counters for another attempt. The technology step asks the
 player to open the tree, then announces completion after the vial attempts.
 
+## Cost digits and long pet inventories
+
+The iOS resource scan uses the bundled Android game-digit templates to read
+the summon multiplier and its price independently. On a successful Discord
+submission, explicitly edited costs may contribute matching digit examples.
+Learned glyphs stay in App Group storage and are checked against the bundled
+reference. Inconclusive shapes fall back to fast Vision.
+
+The broadcast writes timestamped grayscale grid crops to App Group files and
+checks the visible end during the scan. After a normal broadcast finish, the
+app replays the crops off the main thread, then opens Results. The estimator
+combines adjacent-frame motion with the last visible partial row. An
+unrecognized frame such as Control Center cannot by itself close the list.
+The app removes the local frame files after saving the results. The next scan
+also clears old clips. Diagnostics report the number of stored frames and
+the largest timestamp gap per list.
+Replay the private iPad clip locally with `BOTYSLAW_IPAD_PETS_RGB` pointing to
+its 360 × 480 packed RGB24 frames at the original frame cadence. Never put
+the recorded clip or converted frames in Git.
+
 ## Inventory guidance and resource review
 
 Each list gives one scrolling instruction: start at the top, scroll slowly,
