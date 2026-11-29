@@ -5,6 +5,8 @@ struct ResourceCapture: Codable {
     var abbreviated: Set<String> = []
     var abbreviatedSources: [String: String]? = nil
     var reviewCrops: [String: Data]? = nil
+    var manualFields: Set<String>? = nil
+    var suggestedValues: [String: Int64]? = nil
     var instruction: String
     var active = true
     var updatedAt = Date()

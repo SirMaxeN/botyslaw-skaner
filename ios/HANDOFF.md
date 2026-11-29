@@ -127,7 +127,10 @@ After pairing, the main menu shows setup before Resources and Battles. Both
 require notification authorization, unlocked-device banners and notification
 sound permission. The picker rechecks the same requirements before starting.
 The setup button opens the app's notification settings. Returning to the app
-refreshes the checklist. An active broadcast can still be stopped. Focus,
+refreshes the checklist. The main menu also requires the player to confirm
+that Notifications → Screen Sharing → Allow Notifications is enabled. iPadOS
+does not expose this global switch to the app. An active broadcast can still
+be stopped. Focus,
 silent mode and system sound volume can affect presentation even when the
 checklist passes. iPadOS does not expose an app-level notification vibration
 requirement to check.
@@ -165,6 +168,13 @@ termination during Vision recognition. If there is no extension
 start entry, the failure is before that callback or App Group access failed.
 iPadOS picker interactions, inputs in Forge Master, credentials, and images
 are not recorded in this timeline.
+
+## Manual review after OCR retries
+
+A required counter that remains unconfirmed after six OCR cycles is marked
+for manual entry. The scan moves on and keeps its local crop when available.
+The Results screen can offer an unconfirmed numeric candidate, which must be
+explicitly selected or replaced before submitting the results.
 
 ## First launch: Discord pairing
 

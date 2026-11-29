@@ -1,9 +1,9 @@
 import Vision
 
 enum VisionOcr {
-    static func recognizeCounter(_ image: CGImage) throws -> String? {
+    static func recognizeCounter(_ image: CGImage, level: VNRequestTextRecognitionLevel = .fast) throws -> String? {
         let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .fast
+        request.recognitionLevel = level
         request.usesLanguageCorrection = false
         try VNImageRequestHandler(cgImage: image).perform([request])
         let lines = request.results?.sorted { $0.boundingBox.midY > $1.boundingBox.midY }

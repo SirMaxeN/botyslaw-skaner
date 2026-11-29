@@ -255,12 +255,27 @@ struct ContentView: View {
             ForEach(ResourceInput.fields) { field in
                 VStack(alignment: .leading) {
                     Text(field.title).font(.subheadline)
+                    if capture?.manualFields?.contains(field.id) == true {
+                        Text("Uzupełnij ręcznie przed wysłaniem.")
+                            .font(.caption)
+                            .foregroundStyle(ScannerAppearance.accent)
+                    }
                     if let data = capture?.reviewCrops?[field.id], let crop = UIImage(data: data) {
                         Image(uiImage: crop)
                             .resizable()
                             .scaledToFit()
                             .frame(maxWidth: 320, maxHeight: 96, alignment: .leading)
                             .accessibilityLabel("Wycinek z gry dla pola \(field.title)")
+                    }
+                    if let suggestion = capture?.suggestedValues?[field.id] {
+                        Button("Użyj sugestii: \(suggestion)") {
+                            DiagnosticEvents.app.record("tap.apply_counter_suggestion", field.id)
+                            entries[field.id] = String(suggestion)
+                            pendingUpload = nil
+                            sent = false
+                        }
+                        .buttonStyle(ScannerButtonStyle())
+                        .accessibilityHint("Sprawdź liczbę na wycinku przed użyciem sugestii.")
                     }
                     TextField(field.optional ? "Opcjonalnie" : "Wpisz liczbę", text: Binding(
                         get: { entries[field.id, default: ""] },
@@ -415,6 +430,7 @@ private struct ScanNotificationGate<Content: View>: View {
     @Environment(\.scenePhase) private var scenePhase
     private let content: Content
     private let showSettingsShortcut: Bool
+    @AppStorage("screen-sharing-notifications-confirmed") private var screenSharingConfirmed = false
     @State private var requirements: NotificationRequirements?
     @State private var requestingPermission = false
     @State private var settingsOpenFailed = false
@@ -435,7 +451,7 @@ private struct ScanNotificationGate<Content: View>: View {
 
         init(_ settings: UNNotificationSettings) {
             authorization = settings.authorizationStatus
-            banners = settings.alertSetting == .enabled && settings.alertStyle == .banner
+            banners = settings.alertSetting == .enabled && settings.alertStyle != .none
             sound = settings.soundSetting == .enabled
         }
 
@@ -445,11 +461,18 @@ private struct ScanNotificationGate<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if Self.screenshotMode || requirements?.ready == true {
+            if Self.screenshotMode || (requirements?.ready == true && (!showSettingsShortcut || screenSharingConfirmed)) {
                 content
                 if showSettingsShortcut {
                     notificationSettingsButton
+                    Button("Sprawdź ustawienie udostępniania ekranu") {
+                        DiagnosticEvents.app.record("tap.reset_screen_sharing_confirmation")
+                        screenSharingConfirmed = false
+                    }
+                    .buttonStyle(ScannerButtonStyle(.quiet))
                 }
+            } else if requirements?.ready == true {
+                screenSharingSetup
             } else if let requirements {
                 notificationSetup(requirements)
             } else {
@@ -479,6 +502,25 @@ private struct ScanNotificationGate<Content: View>: View {
             } else {
                 notificationSettingsButton
             }
+        }
+    }
+
+    private var screenSharingSetup: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Powiadomienia podczas udostępniania ekranu")
+                .font(.headline)
+            Text("Otwórz Ustawienia → Powiadomienia → Udostępnianie ekranu i włącz „Zezwalaj na powiadomienia”. Wróć i potwierdź.")
+                .foregroundStyle(ScannerAppearance.muted)
+            Button("Otwórz ustawienia powiadomień", action: openNotificationSettings)
+                .buttonStyle(ScannerButtonStyle())
+            Text("Jeśli otworzą się ustawienia Botysława, wróć do głównej listy Powiadomienia.")
+                .font(.caption)
+                .foregroundStyle(ScannerAppearance.muted)
+            Button("Mam włączone powiadomienia podczas udostępniania") {
+                DiagnosticEvents.app.record("tap.confirm_screen_sharing_notifications")
+                screenSharingConfirmed = true
+            }
+            .buttonStyle(ScannerButtonStyle(.primary))
         }
     }
 

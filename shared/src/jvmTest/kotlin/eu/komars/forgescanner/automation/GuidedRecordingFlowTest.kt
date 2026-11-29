@@ -38,6 +38,16 @@ class GuidedRecordingFlowTest {
         assertTrue(flow.instruction().contains("młotków"))
     }
 
+    @Test fun deferringHammersMovesToMountsWithoutConfirmingAValue() {
+        val flow = GuidedRecordingFlow()
+        assertTrue(flow.instruction().contains("młotków"))
+        assertTrue(flow.canDeferCounter("hammers"))
+        assertEquals(null, flow.deferCounter("hammers"))
+        assertFalse(flow.canDeferCounter("hammers"))
+        assertFalse(flow.canDeferCounter("coins"))
+        assertTrue(flow.instruction().contains("wierzchowców"))
+    }
+
     @Test fun locatesHammerDigitsOnTheIPadHomeScreen() {
         val path = System.getenv("BOTYSLAW_IPAD_HOME_FIXTURE") ?: return
         val source = requireNotNull(ImageIO.read(File(path)))
@@ -60,6 +70,13 @@ class GuidedRecordingFlowTest {
         assertTrue(flow.observe(mapOf("hammers" to "8233")).isEmpty())
         flow.regions(width, height, pixels)
         assertEquals(listOf(RecordingValue("hammers", 8233, false)), flow.observe(mapOf("hammers" to "8233")))
+
+        val unconfirmed = GuidedRecordingFlow()
+        unconfirmed.regions(width, height, pixels)
+        assertTrue(unconfirmed.observe(mapOf("hammers" to "8233")).isEmpty())
+        assertEquals(RecordingValue("hammers", 8233, false), unconfirmed.deferCounter("hammers"))
+        assertTrue(unconfirmed.regions(width, height, pixels).none { it.key == "hammers" })
+        assertTrue(unconfirmed.instruction().contains("wierzchowców"))
 
         // Translate the anvil and Forge controls while leaving the rest of the UI intact.
         val panel = PixelRegion(150, 362, 286, 409)

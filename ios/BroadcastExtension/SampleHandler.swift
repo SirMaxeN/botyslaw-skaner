@@ -22,6 +22,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var battleReader: RecordingBattleReader?
     private var battleResult: BattleCapture?
     private var reviewCrops: [String: Data] = [:]
+    private var counterAttempts: [String: Int] = [:]
+    private static let maxCounterAttempts = 6
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         queue.sync {
@@ -38,6 +40,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             DiagnosticEvents.broadcast.record("broadcast.started", mode.rawValue)
             logger.info("ReplayKit broadcast started.")
             reviewCrops.removeAll()
+            counterAttempts.removeAll()
             if mode != .resources {
                 Notifier.shared.prompt("Przejdź do Forge Master i otwórz profil wybranej postaci.")
                 return
@@ -159,19 +162,30 @@ final class SampleHandler: RPBroadcastSampleHandler {
             guard let region = regions[key] else { continue }
             autoreleasepool {
                 if traceOcr { DiagnosticEvents.broadcast.record("scan.ocr_crop_begin", key) }
-                guard let crop = counterImage(from: image, region: region) else {
+                guard let crop = counterImage(from: image, region: region, enlarge: key == "hammers") else {
                     if traceOcr { DiagnosticEvents.broadcast.record("scan.ocr_crop_failed", key) }
                     return
                 }
                 if traceOcr { DiagnosticEvents.broadcast.record("scan.ocr_request_begin", key) }
                 let text: String?
-                do { text = try VisionOcr.recognizeCounter(crop) }
+                do {
+                    let fast = try VisionOcr.recognizeCounter(crop)
+                    if fast == nil && key == "hammers" {
+                        if traceOcr { DiagnosticEvents.broadcast.record("scan.ocr_accurate_retry", key) }
+                        text = try VisionOcr.recognizeCounter(crop, level: .accurate)
+                    } else {
+                        text = fast
+                    }
+                }
                 catch {
                     DiagnosticEvents.broadcast.record("scan.ocr_request_failed", key)
                     return
                 }
                 if let text { readings[key] = text }
-                if traceOcr { DiagnosticEvents.broadcast.record("scan.ocr_request_finished", key) }
+                if traceOcr {
+                    DiagnosticEvents.broadcast.record("scan.ocr_request_finished", key)
+                    DiagnosticEvents.broadcast.record(text == nil ? "scan.ocr_empty" : "scan.ocr_text_found", key)
+                }
                 if text != nil || reviewCrops[key] == nil {
                     if let data = Self.reviewCrop(from: crop) { reviewCrops[key] = data }
                 }
@@ -180,17 +194,44 @@ final class SampleHandler: RPBroadcastSampleHandler {
         if traceOcr {
             DiagnosticEvents.broadcast.record("scan.ocr", "regions=\(regions.count), readings=\(readings.count)")
         }
-        apply(inventories + flow.observe(textByCounter: readings), flow: flow)
+        let confirmed = inventories + flow.observe(textByCounter: readings)
+        let deferred = deferUnreadCounters(in: regions.keys.sorted(), flow: flow)
+        apply(confirmed, flow: flow, notify: !deferred)
+        if deferred {
+            capture.reviewCrops = reviewCrops
+            capture.updatedAt = Date()
+            persist()
+            Notifier.shared.prompt("Niepewne pola uzupełnisz w Wynikach. \(capture.instruction)")
+        }
     }
 
-    private func counterImage(from image: CIImage, region: CGRect) -> CGImage? {
+    private func deferUnreadCounters(in keys: [String], flow: GuidedRecordingFlow) -> Bool {
+        var deferred = false
+        for key in keys where flow.canDeferCounter(key: key) {
+            counterAttempts[key, default: 0] += 1
+            guard counterAttempts[key, default: 0] >= Self.maxCounterAttempts else { continue }
+            var fields = capture.manualFields ?? []
+            fields.insert(key)
+            capture.manualFields = fields
+            if let suggestion = flow.deferCounter(key: key) {
+                var suggestions = capture.suggestedValues ?? [:]
+                suggestions[key] = suggestion.value
+                capture.suggestedValues = suggestions
+            }
+            DiagnosticEvents.broadcast.record("scan.counter_manual_review", key)
+            deferred = true
+        }
+        return deferred
+    }
+
+    private func counterImage(from image: CIImage, region: CGRect, enlarge: Bool) -> CGImage? {
         let extent = image.extent
         let rect = CGRect(x: extent.minX + region.minX * extent.width,
                           y: extent.minY + region.minY * extent.height,
                           width: region.width * extent.width,
                           height: region.height * extent.height).integral.intersection(extent)
         guard !rect.isNull, !rect.isEmpty else { return nil }
-        let scale = min(1, 400 / rect.width, 192 / rect.height)
+        let scale = min(enlarge ? 3 : 1, 400 / rect.width, 192 / rect.height)
         let crop = image.cropped(to: rect)
             .transformed(by: CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
             .transformed(by: CGAffineTransform(scaleX: scale, y: scale))

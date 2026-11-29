@@ -29,12 +29,25 @@ class GuidedRecordingFlow {
     private var visible = emptyList<RecordingCounter>()
     private var previous = emptyMap<String, RecordingValue>()
     private val accepted = linkedMapOf<String, RecordingValue>()
+    private val manualReview = mutableSetOf<String>()
+    private val suggestions = mutableMapOf<String, RecordingValue>()
+
+    fun canDeferCounter(key: String): Boolean =
+        key in REQUIRED_COUNTERS && key !in accepted && key !in manualReview
+
+    fun deferCounter(key: String): RecordingValue? {
+        if (!canDeferCounter(key)) return null
+        manualReview.add(key)
+        return suggestions.remove(key)
+    }
+
+    private fun resolved(key: String): Boolean = key in accepted || key in manualReview
 
     private var inventory: RecordingInventory? = null
     private var outsideInventory = 0
     private val inventories = mutableListOf<RecordingValue>()
     private val guidedInventory: RecordingInventory?
-        get() = inventory?.takeIf { it.kind == GameScreenKind.PETS || "mount_cost" in accepted }
+        get() = inventory?.takeIf { it.kind == GameScreenKind.PETS || resolved("mount_cost") }
     val isInventorySettling: Boolean get() = guidedInventory?.isSettling == true
 
     fun takeInventoryResults(): List<RecordingValue> = inventories.toList().also { inventories.clear() }
@@ -72,7 +85,7 @@ class GuidedRecordingFlow {
             inventory?.takeIf { it.kind == kind }?.offer(width, height, pixels, nowMillis)
         }
         visible = fields[kind].orEmpty().mapNotNull { field ->
-            if (field.key in accepted) null
+            if (resolved(field.key)) null
             else {
                 val region = field.step?.let { detector.detect(it)?.region }
                     ?: field.icon?.let { TopCounters.forCounter(it, kind, width, height, pixels) }
@@ -95,21 +108,30 @@ class GuidedRecordingFlow {
             }
             RecordingValue(counter.key, amount, parsed.abbreviated, parsed.source.takeIf { parsed.abbreviated })
         }.associateBy { it.key }
+        values.values.filter { canDeferCounter(it.key) }.forEach { suggestions[it.key] = it }
         val confirmed = values.values.filter { reading ->
             val prior = previous[reading.key]
-            prior != null && prior.value == reading.value && prior.abbreviated == reading.abbreviated && reading.key !in accepted
+            prior != null && prior.value == reading.value && prior.abbreviated == reading.abbreviated && !resolved(reading.key)
         }
-        confirmed.forEach { accepted[it.key] = it }
+        confirmed.forEach {
+            accepted[it.key] = it
+            suggestions.remove(it.key)
+        }
         previous = values
         return confirmed
     }
 
     fun instruction(): String = guidedInventory?.instruction() ?: when {
-        "hammers" !in accepted -> "Otwórz ekran główny gry i pokaż licznik młotków."
-        "mount_keys" !in accepted || "mount_cost" !in accepted -> "Otwórz przyzywanie wierzchowców i pokaż klucze oraz koszt x1."
-        "skill_tickets" !in accepted || "skill_cost_x5" !in accepted -> "Otwórz umiejętności i pokaż bilety oraz koszt x5."
+        !resolved("hammers") -> "Otwórz ekran główny gry i pokaż licznik młotków."
+        !resolved("mount_keys") || !resolved("mount_cost") -> "Otwórz przyzywanie wierzchowców i pokaż klucze oraz koszt x1."
+        !resolved("skill_tickets") || !resolved("skill_cost_x5") -> "Otwórz umiejętności i pokaż bilety oraz koszt x5."
         "mounts" !in accepted -> "Otwórz górę listy wierzchowców i powoli przewiń do końca."
         "pets" !in accepted -> "Otwórz górę listy zwierzaków lub jajek i powoli przewiń do końca."
+        manualReview.isNotEmpty() -> "Skan zakończony. Możesz otworzyć Drzewo technologii. Zatrzymaj transmisję i uzupełnij brakujące pola w Wynikach."
         else -> "Zasoby odczytane. Opcjonalnie otwórz Drzewo technologii, następnie zatrzymaj transmisję i sprawdź wynik."
+    }
+
+    private companion object {
+        val REQUIRED_COUNTERS = setOf("hammers", "mount_keys", "mount_cost", "skill_tickets", "skill_cost_x5")
     }
 }
