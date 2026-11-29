@@ -149,28 +149,55 @@ final class SampleHandler: RPBroadcastSampleHandler {
                                         width: CGFloat(box.right - box.left) / CGFloat(width),
                                         height: CGFloat(box.bottom - box.top) / CGFloat(height)))
         }.filter { $0.1.width > 0 && $0.1.height > 0 && CGRect(x: 0, y: 0, width: 1, height: 1).contains($0.1) })
-        let ocrScale = min(1, 960 / extent.width)
-        let sharp = image.transformed(by: CGAffineTransform(scaleX: ocrScale, y: ocrScale))
-        guard let source = imageContext.createCGImage(sharp, from: sharp.extent.integral) else {
-            apply(inventories + flow.observe(textByCounter: [:]), flow: flow)
-            return
-        }
-        let readings = (try? VisionOcr.recognize(source, regions: regions)) ?? [:]
-        if now >= nextOcrSummary {
+        let traceOcr = now >= nextOcrSummary
+        if traceOcr {
             nextOcrSummary = now + 4
-            DiagnosticEvents.broadcast.record("scan.ocr", "regions=\(regions.count), readings=\(readings.count)")
+            DiagnosticEvents.broadcast.record("scan.ocr_begin", regions.keys.sorted().joined(separator: ","))
         }
-        for (key, region) in regions where readings[key]?.isEmpty == false || reviewCrops[key] == nil {
-            if let data = Self.reviewCrop(from: source, region: region) { reviewCrops[key] = data }
+        var readings: [String: String] = [:]
+        for key in regions.keys.sorted() {
+            guard let region = regions[key] else { continue }
+            autoreleasepool {
+                if traceOcr { DiagnosticEvents.broadcast.record("scan.ocr_crop_begin", key) }
+                guard let crop = counterImage(from: image, region: region) else {
+                    if traceOcr { DiagnosticEvents.broadcast.record("scan.ocr_crop_failed", key) }
+                    return
+                }
+                if traceOcr { DiagnosticEvents.broadcast.record("scan.ocr_request_begin", key) }
+                let text: String?
+                do { text = try VisionOcr.recognizeCounter(crop) }
+                catch {
+                    DiagnosticEvents.broadcast.record("scan.ocr_request_failed", key)
+                    return
+                }
+                if let text { readings[key] = text }
+                if traceOcr { DiagnosticEvents.broadcast.record("scan.ocr_request_finished", key) }
+                if text != nil || reviewCrops[key] == nil {
+                    if let data = Self.reviewCrop(from: crop) { reviewCrops[key] = data }
+                }
+            }
+        }
+        if traceOcr {
+            DiagnosticEvents.broadcast.record("scan.ocr", "regions=\(regions.count), readings=\(readings.count)")
         }
         apply(inventories + flow.observe(textByCounter: readings), flow: flow)
     }
 
-    private static func reviewCrop(from image: CGImage, region: CGRect) -> Data? {
-        let width = CGFloat(image.width), height = CGFloat(image.height)
-        let pixels = CGRect(x: region.minX * width, y: (1 - region.maxY) * height,
-                            width: region.width * width, height: region.height * height).integral
-        guard let crop = image.cropping(to: pixels) else { return nil }
+    private func counterImage(from image: CIImage, region: CGRect) -> CGImage? {
+        let extent = image.extent
+        let rect = CGRect(x: extent.minX + region.minX * extent.width,
+                          y: extent.minY + region.minY * extent.height,
+                          width: region.width * extent.width,
+                          height: region.height * extent.height).integral.intersection(extent)
+        guard !rect.isNull, !rect.isEmpty else { return nil }
+        let scale = min(1, 400 / rect.width, 192 / rect.height)
+        let crop = image.cropped(to: rect)
+            .transformed(by: CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
+            .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        return imageContext.createCGImage(crop, from: crop.extent.integral)
+    }
+
+    private static func reviewCrop(from crop: CGImage) -> Data? {
         let data = NSMutableData()
         guard let output = CGImageDestinationCreateWithData(data as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
         CGImageDestinationAddImage(output, crop, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)

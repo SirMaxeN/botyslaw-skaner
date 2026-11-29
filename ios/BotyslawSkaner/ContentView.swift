@@ -27,6 +27,7 @@ private struct ResourceInput: Identifiable {
 struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var capture: ResourceCapture?
+    @State private var resourceScreenCaptured = UIScreen.main.isCaptured
     @State private var entries: [String: String] = [:]
     @State private var pairedName = SyncClient.shared.pairedName
     @State private var pairingCode = ""
@@ -205,7 +206,9 @@ struct ContentView: View {
                 .foregroundStyle(ScannerAppearance.muted)
             BroadcastControls()
             if let capture {
-                Text(capture.active ? capture.instruction : "Transmisja zakończona. Sprawdź odczyt w wynikach.")
+                Text(capture.active
+                     ? (resourceScreenCaptured ? capture.instruction : "Poprzednia transmisja jest nieaktywna. Rozpocznij nową, aby ponowić odczyt.")
+                     : "Transmisja zakończona. Sprawdź odczyt w wynikach.")
                     .foregroundStyle(ScannerAppearance.muted)
             }
             NavigationLink("Wyniki") { resourceResults }
@@ -215,7 +218,11 @@ struct ContentView: View {
         }
         .navigationTitle("Skaner zasobów")
         .navigationBarTitleDisplayMode(.inline)
+        .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in
+            resourceScreenCaptured = UIScreen.main.isCaptured
+        }
         .onAppear {
+            resourceScreenCaptured = UIScreen.main.isCaptured
             DiagnosticEvents.app.record("screen.resources")
             if !RecordingStore.prepare(.resources) {
                 DiagnosticEvents.app.record("scan.prepare_failed", "resources")
@@ -409,10 +416,20 @@ struct BroadcastControls: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 12) {
-                BroadcastButton()
-                    .frame(width: BroadcastButton.pickerSize, height: BroadcastButton.pickerSize)
-                    .frame(width: 56, height: 56, alignment: .center)
-                    .background(ScannerAppearance.primary, in: RoundedRectangle(cornerRadius: ScannerAppearance.radius))
+                ZStack {
+                    RoundedRectangle(cornerRadius: ScannerAppearance.radius)
+                        .fill(ScannerAppearance.primary)
+                        .allowsHitTesting(false)
+                    BroadcastButton()
+                        .frame(width: BroadcastButton.pickerSize, height: BroadcastButton.pickerSize)
+                        .opacity(0.02)
+                    Image(systemName: screenCaptured ? "stop.circle" : "record.circle")
+                        .font(.system(size: 32))
+                        .foregroundStyle(.white)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+                .frame(width: 56, height: 56)
                 Text(screenCaptured ? "Zakończ transmisję" : "Rozpocznij transmisję")
                     .font(.headline)
                 Spacer(minLength: 0)
@@ -425,7 +442,7 @@ struct BroadcastControls: View {
                     .font(.caption)
                     .foregroundStyle(ScannerAppearance.muted)
             } else {
-                Text("Stuknij zieloną ikonę transmisji i potwierdź w oknie systemowym.")
+                Text("Stuknij ikonę transmisji i potwierdź w oknie systemowym.")
                     .font(.caption)
                     .foregroundStyle(ScannerAppearance.muted)
             }

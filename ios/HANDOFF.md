@@ -135,7 +135,12 @@ On the server, inspect `ext/logs/ios-events-app.jsonl` and
 `ext/logs/ios-events-broadcast.jsonl` for the paired tester. Pull the files
 with `npm run diagnostics:pull` in the bot repository. Compare the picker tap,
 system capture changes, extension start, first frame, game recognition,
-notification scheduling, OCR stages and finish. If there is no extension
+notification scheduling, OCR stages and finish. In build 1023 the tested
+resource broadcast reached its first frame and recognized Forge Master HOME,
+then ended without an OCR result or a finish callback. The next build renders
+individual bounded counter crops and sends them to Vision one at a time.
+The OCR crop and request checkpoints distinguish rendering failures from a
+termination during Vision recognition. If there is no extension
 start entry, the failure is before that callback or App Group access failed.
 iPadOS picker interactions, inputs in Forge Master, credentials, and images
 are not recorded in this timeline.
