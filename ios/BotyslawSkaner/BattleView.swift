@@ -19,6 +19,7 @@ struct BattleView: View {
                 BroadcastControls()
                 Text("Dla każdej postaci rozpocznij osobną transmisję. Otwórz profil, zatrzymaj się na łącznych obrażeniach i zdrowiu, a potem powoli przewiń bonusy. Wróć tutaj, żeby zakończyć transmisję.")
                 Button("Wczytaj ostatni odczyt", action: refresh)
+                    .buttonStyle(ScannerButtonStyle())
             }
             .listRowBackground(ScannerAppearance.panel)
             Section("Moja postać") {
@@ -31,6 +32,7 @@ struct BattleView: View {
             .listRowBackground(ScannerAppearance.panel)
             Section("Wynik") {
                 Button("Symuluj walkę 1 na 1", action: simulate)
+                    .buttonStyle(ScannerButtonStyle(.primary))
                 if let result { Text(result) }
                 Text("Model korzysta z zatwierdzonych danych obu postaci. Uzupełnij broń, wyposażenie, umiejętności i wróżkę oraz bonusy, których skan nie odczytał.")
                     .font(.footnote)

@@ -38,16 +38,60 @@ struct Supporters: Codable {
     }
 }
 
+struct SupportersScreen: View {
+    let supporters: Supporters
+    let close: () -> Void
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        ScannerPage {
+            VStack(spacing: 12) {
+                Text("❤️")
+                    .font(.system(size: 48))
+                    .accessibilityHidden(true)
+                Text(supporters.title.trimmingCharacters(in: CharacterSet(charactersIn: " ❤♥️")))
+                    .font(.title.bold())
+                    .accessibilityAddTraits(.isHeader)
+                Text("Dzięki Wam Botysław może dalej działać")
+                    .foregroundStyle(ScannerAppearance.muted)
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.bottom, 16)
+            let columns = Array(repeating: GridItem(.flexible(), spacing: 8),
+                                count: textSize.isAccessibilitySize ? 1 : 2)
+            LazyVGrid(columns: columns, spacing: 8) {
+                ForEach(Array(supporters.names.enumerated()), id: \.element) { index, name in
+                    let colors = ScannerAppearance.supporterBorders
+                    let shape = RoundedRectangle(cornerRadius: ScannerAppearance.radius)
+                    Text(name)
+                        .font(.headline)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(ScannerAppearance.panel, in: shape)
+                        .overlay { shape.strokeBorder(colors[index % colors.count]) }
+                }
+            }
+            Button("Tapnij, żeby kontynuować", action: close)
+                .buttonStyle(ScannerButtonStyle(.quiet))
+        }
+        .accessibilityAction(.escape) { close() }
+    }
+}
+
 struct SupportFooter: View {
     var body: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Tworzone przez SirMaxeN").font(.caption)
-                Text("Botysław jest darmowy. Jeśli chcesz wesprzeć rozwój aplikacji i utrzymanie serwera, możesz postawić mi kawę.")
-                    .font(.footnote)
-                Link("☕ Postaw mi kawę", destination: URL(string: "https://buymeacoffee.com/sirmaxen")!)
-            }
-            .listRowBackground(ScannerAppearance.panel)
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Tworzone przez SirMaxeN").font(.caption)
+            Text("Tworzę aplikacje z pasji i udostępniam je całkowicie za darmo. Jeśli doceniasz moją pracę i chcesz wesprzeć utrzymanie serwerów i rozwój Botysława, możesz postawić mi kawę. Dzięki za każde wsparcie!")
+                .font(.footnote)
+            Link("☕ Postaw mi kawę", destination: URL(string: "https://buymeacoffee.com/sirmaxen")!)
+                .buttonStyle(ScannerButtonStyle(.quiet))
         }
+        .foregroundStyle(ScannerAppearance.muted)
+        .padding(.top, 12)
+        .listRowBackground(ScannerAppearance.background)
     }
 }

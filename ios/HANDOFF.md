@@ -107,6 +107,25 @@ istniejące ustawienia GitHub Actions. Nie trzeba otwierać kopii kluczy.
 - Klucz API ma rolę Developer i służy do wysyłania buildów. Beta App Review
   oraz zarządzanie testerami odbywa się w App Store Connect.
 
+## App interface and device checks
+
+The main menu, resource scanner, battle menu, settings and supporter screen
+follow the Android layout and use the shared SwiftUI appearance components.
+The iOS scanner uses the system ReplayKit control. Clan and war tools remain
+outside the scope of this version.
+
+Verify an unpaired launch, successful Discord pairing, navigation to resources
+and battles, returning to the menu, opening and dismissing the supporter screen,
+and the support link. On an iPad, tap the green system broadcast control and
+verify that the picker opens, Botyslaw starts and stops, and results update.
+
+## First launch: Discord pairing
+
+A fresh install shows the Discord setup before the scanner and simulator.
+Run `/mobile pair` on your Discord server and enter the resulting code in the
+app. Successful pairing opens the main menu. Existing paired installations skip
+setup and keep their current account.
+
 ## Pierwszy test na iPadzie i iPhonie
 
 1. Poczekaj na zaproszenie TestFlight po zatwierdzeniu bety. Otwórz wiadomość
