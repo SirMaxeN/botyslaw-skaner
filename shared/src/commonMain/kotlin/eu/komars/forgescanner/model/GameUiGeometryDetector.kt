@@ -13,7 +13,7 @@ data class GameUiProposal(val region: PixelRegion, val confidence: Float, val re
  * Coordinates are derived from connected UI components, not saved absolute tap positions.
  * Unknown or conflicting layouts deliberately return no proposal.
  */
-class GameUiGeometryDetector(private val width: Int, private val height: Int, private val pixels: IntArray, allowTabletAspect: Boolean = false) {
+class GameUiGeometryDetector(private val width: Int, private val height: Int, private val pixels: IntArray, private val allowTabletAspect: Boolean = false) {
     private data class Component(val box: PixelRegion, val area: Int) {
         val x get() = (box.left + box.right) / 2.0
         val y get() = (box.top + box.bottom) / 2.0
@@ -89,7 +89,9 @@ class GameUiGeometryDetector(private val width: Int, private val height: Int, pr
         if(!valid) return null
         val kind = screenKind()
         val box = when(step) {
-            AutoScanStep.HAMMERS -> hammer.takeIf { kind==GameScreenKind.HOME }
+            AutoScanStep.HAMMERS -> if (kind == GameScreenKind.HOME) {
+                hammer ?: tabletHammerCounter()
+            } else null
             AutoScanStep.OPEN_MOUNTS -> mountCard.takeIf { kind==GameScreenKind.HOME }
             AutoScanStep.OPEN_RESEARCH -> potion.takeIf { kind==GameScreenKind.HOME }
             AutoScanStep.MOUNT_LIST -> mountViewport().takeIf { kind == GameScreenKind.MOUNTS }
@@ -314,6 +316,35 @@ class GameUiGeometryDetector(private val width: Int, private val height: Int, pr
                 max(right,anvil?.box?.right?.minus(pad) ?: right)+2,
                 max(bottom,anvil?.box?.bottom ?: bottom)+2))
         }.singleOrNull()
+    }
+
+    private fun tabletHammerCounter(): PixelRegion? {
+        if (!allowTabletAspect || height >= width * 1.5) return null
+        // On iPad the narrow Forge button is beside the anvil, slightly above its numeric base.
+        val forge = homeForgeButtons().filter { button ->
+            button.box.left in (width * .54).toInt()..(width * .66).toInt() &&
+                button.y in height * .74..height * .86 &&
+                button.box.width in (width * .075).toInt()..(width * .15).toInt() &&
+                button.box.height >= height * .023
+        }.maxByOrNull { it.area } ?: return null
+        val button = forge.box
+        val bases = grays.filter { base ->
+            val box = base.box
+            box.width in (button.width * .65).toInt()..(button.width * 1.75).toInt() &&
+                box.height in (button.height * .30).toInt()..(button.height * 1.10).toInt() &&
+                box.width >= box.height * 2.5 &&
+                base.area >= box.width * box.height * .45 &&
+                (button.left - box.right).toDouble() in -button.width * .20..button.width * .65 &&
+                base.y - forge.y in button.height * .18..button.height * 1.4
+        }.mapNotNull { base ->
+            val box = base.box
+            val digits = clamp(PixelRegion(
+                box.left + (box.width * .34).toInt(), box.top - 1,
+                box.right - (box.width * .11).toInt(), box.bottom + 1
+            ))
+            digits.takeIf(::whiteGlyphs)
+        }
+        return bases.singleOrNull()
     }
 
     private fun potionButton(): PixelRegion? {

@@ -132,6 +132,18 @@ silent mode and system sound volume can affect presentation even when the
 checklist passes. iPadOS does not expose an app-level notification vibration
 requirement to check.
 
+## iPad geometry reference
+
+The 1536 × 2048 portrait iPad reference captured on 2026-11-29 places the gray
+hammer counter base around `[654, 1680, 883, 1739]` and its digits around
+`[747, 1692, 828, 1722]`; the left blue Forge button is around
+`[898, 1599, 1083, 1705]`. Boxes are `[left, top, right, bottom]` with a
+top-left origin. On the 360 × 480 analysis frame, the digit envelope is about
+`[175, 397, 195, 404]`. These are regression references, not capture settings.
+The detector locates the gray base relative to the blue Forge button each frame.
+The private screenshot is not in Git. Set `BOTYSLAW_IPAD_HOME_FIXTURE` to its
+local path to run the geometry test, including a translated control panel.
+
 ## Remote iOS diagnostics
 
 The app and the ReplayKit extension write separate bounded JSONL timelines in

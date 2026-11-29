@@ -43,6 +43,7 @@ struct SupportersScreen: View {
     let timeout: UInt64?
     let close: () -> Void
     @Environment(\.dynamicTypeSize) private var textSize
+    @State private var dismissed = false
 
     var body: some View {
         ScannerPage {
@@ -75,21 +76,29 @@ struct SupportersScreen: View {
                         .overlay { shape.strokeBorder(colors[index % colors.count]) }
                 }
             }
-            Button("Tapnij, żeby kontynuować") { DiagnosticEvents.app.record("tap.close_supporters"); close() }
+            Button("Tapnij, żeby kontynuować") { dismiss(event: "tap.close_supporters") }
                 .buttonStyle(ScannerButtonStyle(.quiet))
         }
-        .accessibilityAction(.escape) { close() }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .simultaneousGesture(TapGesture().onEnded { dismiss(event: "tap.close_supporters") })
+        .accessibilityAction(.escape) { dismiss(event: "accessibility.close_supporters") }
         .task {
             DiagnosticEvents.app.record("screen.supporters", timeout == nil ? "manual" : "intro")
             guard let timeout else { return }
             do {
                 try await Task.sleep(nanoseconds: timeout)
-                DiagnosticEvents.app.record("supporters.timeout")
-                close()
+                dismiss(event: "supporters.timeout")
             } catch {
                 // Dismissal cancels the timer.
             }
         }
+    }
+    private func dismiss(event: String) {
+        guard !dismissed else { return }
+        dismissed = true
+        DiagnosticEvents.app.record(event)
+        close()
     }
 }
 

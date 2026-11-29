@@ -60,7 +60,7 @@ struct ContentView: View {
                     Label("Połączono: \(pairedName)", systemImage: "checkmark")
                         .font(.headline)
                         .foregroundStyle(ScannerAppearance.accent)
-                    ScanNotificationGate {
+                    ScanNotificationGate(showSettingsShortcut: true) {
                         Text("Wybierz, co chcesz zeskanować.")
                             .foregroundStyle(ScannerAppearance.muted)
                         NavigationLink { resourceScreen } label: {
@@ -414,11 +414,13 @@ struct ContentView: View {
 private struct ScanNotificationGate<Content: View>: View {
     @Environment(\.scenePhase) private var scenePhase
     private let content: Content
+    private let showSettingsShortcut: Bool
     @State private var requirements: NotificationRequirements?
     @State private var requestingPermission = false
     @State private var settingsOpenFailed = false
 
-    init(@ViewBuilder content: () -> Content) {
+    init(showSettingsShortcut: Bool = false, @ViewBuilder content: () -> Content) {
+        self.showSettingsShortcut = showSettingsShortcut
         self.content = content()
     }
 
@@ -445,6 +447,9 @@ private struct ScanNotificationGate<Content: View>: View {
         VStack(alignment: .leading, spacing: 12) {
             if Self.screenshotMode || requirements?.ready == true {
                 content
+                if showSettingsShortcut {
+                    notificationSettingsButton
+                }
             } else if let requirements {
                 notificationSetup(requirements)
             } else {
@@ -472,9 +477,15 @@ private struct ScanNotificationGate<Content: View>: View {
                     .buttonStyle(ScannerButtonStyle(.primary))
                     .disabled(requestingPermission)
             } else {
-                Button("Otwórz ustawienia powiadomień", action: openNotificationSettings)
-                    .buttonStyle(ScannerButtonStyle(.primary))
+                notificationSettingsButton
             }
+        }
+    }
+
+    private var notificationSettingsButton: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button("Otwórz ustawienia powiadomień", action: openNotificationSettings)
+                .buttonStyle(ScannerButtonStyle(requirements?.ready == true ? .secondary : .primary))
             if settingsOpenFailed {
                 Text("Otwórz ręcznie: Ustawienia → Powiadomienia → Botysław.")
                     .font(.caption)
