@@ -1,9 +1,10 @@
 import Vision
 
 enum VisionOcr {
-    static func recognizeCounter(_ image: CGImage, level: VNRequestTextRecognitionLevel = .fast) throws -> String? {
+    // ReplayKit resource scans use a single fast request per crop.
+    static func recognizeCounterInBroadcast(_ image: CGImage) throws -> String? {
         let request = VNRecognizeTextRequest()
-        request.recognitionLevel = level
+        request.recognitionLevel = .fast
         request.usesLanguageCorrection = false
         try VNImageRequestHandler(cgImage: image).perform([request])
         let lines = request.results?.sorted { $0.boundingBox.midY > $1.boundingBox.midY }

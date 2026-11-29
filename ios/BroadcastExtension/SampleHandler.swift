@@ -124,6 +124,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         let inventories = flow.takeInventoryResults()
         if flow.gameScreenDetected && lastLoggedScreen != flow.gameScreenName {
             lastLoggedScreen = flow.gameScreenName
+            nextOcrSummary = 0
             DiagnosticEvents.broadcast.record("scan.game_screen", flow.gameScreenName)
         }
         if !gameDetectionAnnounced {
@@ -167,24 +168,21 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 if traceOcr { DiagnosticEvents.broadcast.record("scan.ocr_request_begin", key) }
                 let text: String?
                 do {
-                    let fast = try VisionOcr.recognizeCounter(crop)
-                    if required && !(fast.map { flow.isCounterReadingUsable(key: key, text: $0) } ?? false) {
-                        if traceOcr { DiagnosticEvents.broadcast.record("scan.ocr_accurate_retry", key) }
-                        text = try VisionOcr.recognizeCounter(crop, level: .accurate)
-                    } else {
-                        text = fast
+                    text = try VisionOcr.recognizeCounterInBroadcast(crop)
+                    if traceOcr {
+                        DiagnosticEvents.broadcast.record("scan.ocr_request_finished", key)
+                        DiagnosticEvents.broadcast.record(text == nil ? "scan.ocr_empty" : "scan.ocr_text_found", key)
                     }
-                }
-                catch {
+                } catch {
                     DiagnosticEvents.broadcast.record("scan.ocr_request_failed", key)
-                    return
+                    text = nil
                 }
                 if let text { readings[key] = text }
-                if traceOcr {
-                    DiagnosticEvents.broadcast.record("scan.ocr_request_finished", key)
-                    DiagnosticEvents.broadcast.record(text == nil ? "scan.ocr_empty" : "scan.ocr_text_found", key)
+                let usefulReading = text.map { flow.isCounterReadingUsable(key: key, text: $0) } ?? false
+                if traceOcr && text != nil && !usefulReading {
+                    DiagnosticEvents.broadcast.record("scan.ocr_text_unusable", key)
                 }
-                if text != nil || reviewCrops[key] == nil {
+                if reviewCrops[key] == nil || usefulReading {
                     if let data = Self.reviewCrop(from: crop) { reviewCrops[key] = data }
                 }
             }

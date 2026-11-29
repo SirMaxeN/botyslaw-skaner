@@ -178,6 +178,12 @@ start entry, the failure is before that callback or App Group access failed.
 iPadOS picker interactions, inputs in Forge Master, credentials, and images
 are not recorded in this timeline.
 
+Build 1029 logged two mount sessions ending immediately after
+`scan.ocr_accurate_retry` for `mount_cost`, with no finish callback.
+Resource scans use a single fast Vision request per crop on every screen.
+Unreadable or invalid results use the normal retry and manual review path.
+The first OCR pass after each detected screen change is logged.
+
 ## Manual review after OCR retries
 
 A required counter that remains unconfirmed after six read cycles on its
