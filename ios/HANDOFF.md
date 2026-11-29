@@ -123,8 +123,9 @@ check that the first recognized game screen produces a notification. For an
 invalid session, note whether Control Center can start the same extension and
 check the ReplayKit lifecycle messages from the broadcast process.
 
-Before the picker is available, both scanners require notification
-authorization, unlocked-device banners and notification sound permission.
+After pairing, the main menu shows setup before Resources and Battles. Both
+require notification authorization, unlocked-device banners and notification
+sound permission. The picker rechecks the same requirements before starting.
 The setup button opens the app's notification settings. Returning to the app
 refreshes the checklist. An active broadcast can still be stopped. Focus,
 silent mode and system sound volume can affect presentation even when the

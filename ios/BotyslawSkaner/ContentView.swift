@@ -57,19 +57,21 @@ struct ContentView: View {
             ScannerPage {
                 ScannerHeader(title: "Botysław Skaner", artwork: "app_mark")
                 if let pairedName {
-                    Text("Wybierz, co chcesz zeskanować.")
-                        .foregroundStyle(ScannerAppearance.muted)
                     Label("Połączono: \(pairedName)", systemImage: "checkmark")
                         .font(.headline)
                         .foregroundStyle(ScannerAppearance.accent)
-                    NavigationLink { resourceScreen } label: {
-                        ScannerActionLabel(title: "Skaner zasobów", artwork: "menu_resources")
+                    ScanNotificationGate {
+                        Text("Wybierz, co chcesz zeskanować.")
+                            .foregroundStyle(ScannerAppearance.muted)
+                        NavigationLink { resourceScreen } label: {
+                            ScannerActionLabel(title: "Skaner zasobów", artwork: "menu_resources")
+                        }
+                        .buttonStyle(ScannerButtonStyle(.primary))
+                        NavigationLink { battleMenu } label: {
+                            ScannerActionLabel(title: "Walki", artwork: "menu_battles")
+                        }
+                        .buttonStyle(ScannerButtonStyle(.primary))
                     }
-                    .buttonStyle(ScannerButtonStyle(.primary))
-                    NavigationLink { battleMenu } label: {
-                        ScannerActionLabel(title: "Walki", artwork: "menu_battles")
-                    }
-                    .buttonStyle(ScannerButtonStyle(.primary))
                     NavigationLink("Opcje") { options }
                         .buttonStyle(ScannerButtonStyle(.quiet))
                 } else {
@@ -409,14 +411,20 @@ struct ContentView: View {
     }
 }
 
-struct BroadcastControls: View {
+private struct ScanNotificationGate<Content: View>: View {
     @Environment(\.scenePhase) private var scenePhase
-    @State private var screenCaptured = UIScreen.main.isCaptured
+    private let content: Content
     @State private var requirements: NotificationRequirements?
     @State private var requestingPermission = false
     @State private var settingsOpenFailed = false
 
-    private static let screenshotMode = ProcessInfo.processInfo.arguments.contains("--store-screenshot")
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    private static var screenshotMode: Bool {
+        ProcessInfo.processInfo.arguments.contains("--store-screenshot")
+    }
 
     private struct NotificationRequirements {
         let authorization: UNAuthorizationStatus
@@ -433,62 +441,21 @@ struct BroadcastControls: View {
         var ready: Bool { authorized && banners && sound }
     }
 
-    private var canUsePicker: Bool { screenCaptured || Self.screenshotMode || requirements?.ready == true }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if canUsePicker {
-                broadcastPicker
-            }
-            if screenCaptured {
-                Text("Przejdź do Forge Master. Gdy Botysław wykryje ekran gry, dostaniesz powiadomienie.")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(ScannerAppearance.accent)
-                Text("Aby zakończyć, użyj czerwonego wskaźnika iPadOS lub kontrolki transmisji.")
-                    .font(.caption)
-                    .foregroundStyle(ScannerAppearance.muted)
-            } else if canUsePicker {
-                Text("Stuknij ikonę transmisji i potwierdź w oknie systemowym.")
-                    .font(.caption)
-                    .foregroundStyle(ScannerAppearance.muted)
+        VStack(alignment: .leading, spacing: 12) {
+            if Self.screenshotMode || requirements?.ready == true {
+                content
             } else if let requirements {
                 notificationSetup(requirements)
             } else {
                 ProgressView("Sprawdzam ustawienia powiadomień…")
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .task(id: scenePhase) {
             guard scenePhase == .active, !Self.screenshotMode else { return }
-            screenCaptured = UIScreen.main.isCaptured
             await refreshNotificationSettings()
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in
-            let captured = UIScreen.main.isCaptured
-            DiagnosticEvents.app.record("capture.system_state", captured ? "on" : "off")
-            screenCaptured = captured
-        }
-    }
-
-    private var broadcastPicker: some View {
-    HStack(spacing: 12) {
-        ZStack {
-            RoundedRectangle(cornerRadius: ScannerAppearance.radius)
-                .fill(ScannerAppearance.primary)
-                .allowsHitTesting(false)
-            BroadcastButton()
-                .frame(width: BroadcastButton.pickerSize, height: BroadcastButton.pickerSize)
-                .opacity(0.02)
-            Image(systemName: screenCaptured ? "stop.circle" : "record.circle")
-                .font(.system(size: 32))
-                .foregroundStyle(.white)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-        .frame(width: 56, height: 56)
-        Text(screenCaptured ? "Zakończ transmisję" : "Rozpocznij transmisję")
-            .font(.headline)
-        Spacer(minLength: 0)
-    }
     }
 
     private func notificationSetup(_ requirements: NotificationRequirements) -> some View {
@@ -556,6 +523,63 @@ struct BroadcastControls: View {
             if settingsOpenFailed { DiagnosticEvents.app.record("notifications.settings_open_failed") }
         }
     }
+}
+
+struct BroadcastControls: View {
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var screenCaptured = UIScreen.main.isCaptured
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if screenCaptured {
+                broadcastPicker
+                Text("Przejdź do Forge Master. Gdy Botysław wykryje ekran gry, dostaniesz powiadomienie.")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(ScannerAppearance.accent)
+                Text("Aby zakończyć, użyj czerwonego wskaźnika iPadOS lub kontrolki transmisji.")
+                    .font(.caption)
+                    .foregroundStyle(ScannerAppearance.muted)
+            } else {
+                ScanNotificationGate {
+                    broadcastPicker
+                    Text("Stuknij ikonę transmisji i potwierdź w oknie systemowym.")
+                        .font(.caption)
+                        .foregroundStyle(ScannerAppearance.muted)
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in
+            let captured = UIScreen.main.isCaptured
+            DiagnosticEvents.app.record("capture.system_state", captured ? "on" : "off")
+            screenCaptured = captured
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { screenCaptured = UIScreen.main.isCaptured }
+        }
+    }
+
+    private var broadcastPicker: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: ScannerAppearance.radius)
+                    .fill(ScannerAppearance.primary)
+                    .allowsHitTesting(false)
+                BroadcastButton()
+                    .frame(width: BroadcastButton.pickerSize, height: BroadcastButton.pickerSize)
+                    .opacity(0.02)
+                Image(systemName: screenCaptured ? "stop.circle" : "record.circle")
+                    .font(.system(size: 32))
+                    .foregroundStyle(.white)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .frame(width: 56, height: 56)
+            Text(screenCaptured ? "Zakończ transmisję" : "Rozpocznij transmisję")
+                .font(.headline)
+            Spacer(minLength: 0)
+        }
+    }
+
 }
 
 private struct BroadcastButton: UIViewRepresentable {
