@@ -7,7 +7,8 @@ import kotlin.math.roundToInt
 internal class RecordingInventory(
     val kind: GameScreenKind, val key: String, private val baseCount: Int,
     private val width: Int, private val height: Int, val region: PixelRegion, private val rowHeight: Int, val pitch: Double = rowHeight.toDouble(),
-    private val countFrames: Boolean = true
+    private val countFrames: Boolean = true,
+    private val replayFullSequence: Boolean = false
 ) {
     private val session = ScrollAnalysisSession(5, rowHeight, allowEstimation = true)
     private val end = InventoryEndDetector()
@@ -43,12 +44,14 @@ internal class RecordingInventory(
         }, nowMillis)
     }
 
+    fun needsEndCheck(nowMillis: Long): Boolean = nowMillis >= nextEndCheckMillis
+
     fun offerCrop(pixels: ByteArray, nowMillis: Long) {
         val frame = GrayScrollFrame(region.width, region.height, pixels, timestampNanos = nowMillis * 1_000_000)
         if (countFrames) {
             if (firstFrame == null) firstFrame = frame
             latestFrame = frame
-            if (dense?.hasLongTravel != true) session.offer(frame)
+            if (replayFullSequence || dense?.hasLongTravel != true) session.offer(frame)
             dense?.offer(frame)
         }
         if ((!countFrames || dense?.hasLongTravel == true) && nowMillis < nextEndCheckMillis) return
@@ -83,7 +86,9 @@ internal class RecordingInventory(
             if (visibleCells.count == 1L && visibleCells.lastOccupiedRow == 0) return RecordingValue(key, 0, false)
         }
         dense?.let { diagnostic += ",${it.diagnostic}" }
-        if (dense?.hasLongTravel == true) return null
+        if (dense?.hasLongTravel == true && (!replayFullSequence || !endVisible || result.failureFrame != null)) {
+            return null
+        }
         val estimate = result.approximate || result.failureFrame != null || !endVisible
         val count = result.count - baseCount
         if (result.lowConfidence || count < 0 || (count == 0L && estimate)) return null

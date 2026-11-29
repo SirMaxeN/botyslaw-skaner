@@ -32,6 +32,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var reviewCrops: [String: Data] = [:]
     private var inventoryWriters: [String: InventoryClipWriter] = [:]
     private var nextListCrop: TimeInterval = 0
+    private let videoCadence = BroadcastVideoCadence()
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         queue.sync {
@@ -56,6 +57,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             logger.info("ReplayKit broadcast started.")
             reviewCrops.removeAll()
             nextListCrop = 0
+            videoCadence.begin()
             inventoryWriters.removeAll()
             if mode != .resources {
                 Notifier.shared.prompt("Przejdź do Forge Master i otwórz profil wybranej postaci.")
@@ -69,9 +71,11 @@ final class SampleHandler: RPBroadcastSampleHandler {
     }
 
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with sampleBufferType: RPSampleBufferType) {
-        guard sampleBufferType == .video, let pixels = CMSampleBufferGetImageBuffer(sampleBuffer),
-              frameSlot.wait(timeout: .now()) == .success else { return }
+        guard sampleBufferType == .video, let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let presentationTime = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
+        let acquired = frameSlot.wait(timeout: .now()) == .success
+        videoCadence.observe(presentationTime, acquired: acquired)
+        guard acquired else { return }
         let orientation = (CMGetAttachment(sampleBuffer, key: RPVideoSampleOrientationKey as CFString, attachmentModeOut: nil) as? NSNumber)?.int32Value ?? 1
         queue.async { [self] in
             defer { frameSlot.signal() }
@@ -85,7 +89,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             let recordingInventory = flow?.inventorySamplingRegion() != nil
             if ocrToken != nil && !recordingInventory { return }
             let analysisInterval = mode == .resources ? 0.35 : 0.7
-            nextFrame = now + (recordingInventory ? 0.023 : analysisInterval)
+            nextFrame = now + (recordingInventory ? 0.015 : analysisInterval)
             autoreleasepool { analyze(pixels, orientation: orientation, now: now,
                                         frameMillis: Int64((presentationTime.isFinite ? presentationTime : now) * 1000)) }
         }
@@ -104,6 +108,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             logger.info("ReplayKit broadcast finished.")
             DiagnosticEvents.broadcast.record("broadcast.finished", receivedVideo ? "video_received" : "no_video")
             guard mode == .resources else { return }
+            DiagnosticEvents.broadcast.record("scan.inventory_source_cadence", videoCadence.summary())
             if let flow {
                 flow.finishInventory()
                 logInventoryDiagnostics(flow)
@@ -138,7 +143,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
            sampleInventory(small, bounds: bounds, region: region, flow: flow, now: now, frameMillis: frameMillis) {
             return
         }
-        nextScreenCheck = now + 0.25
+        nextScreenCheck = now + (flow?.inventorySamplingRegion() != nil ? 0.60 : 0.25)
         guard let bitmap = imageContext.createCGImage(small, from: bounds) else { return }
         let width = bitmap.width
         let height = bitmap.height
@@ -163,6 +168,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         if let region = flow.inventorySamplingRegion() {
             _ = sampleInventory(small, bounds: bounds, region: region, flow: flow, now: now, frameMillis: frameMillis)
         }
+        videoCadence.track(key: flow.inventorySamplingRegion() != nil ? flow.inventoryClip()?.key : nil)
         logInventoryDiagnostics(flow)
         let inventories = flow.takeInventoryResults()
         if currentScreen != flow.gameScreenName {
@@ -175,6 +181,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
             DiagnosticEvents.broadcast.record("scan.game_screen", flow.gameScreenName)
         }
         let inventoryStatus = flow.inventoryStatus
+        let listJustRecorded = inventoryStatus != lastInventoryStatus &&
+            inventoryStatus?.hasSuffix(":clip_recorded") == true
         if inventoryStatus != lastInventoryStatus {
             lastInventoryStatus = inventoryStatus
             if let inventoryStatus { DiagnosticEvents.broadcast.record("scan.inventory_status", inventoryStatus) }
@@ -194,16 +202,18 @@ final class SampleHandler: RPBroadcastSampleHandler {
             if isList {
                 guard reviewCrops[review.key] == nil ||
                     (capture.values[review.key] == nil && now >= nextListCrop) ||
+                    (listJustRecorded && inventoryStatus?.hasPrefix(review.key + ":") == true) ||
                     inventories.contains(where: { $0.key == review.key })
                 else { continue }
             } else {
-                guard now >= nextOcr, reviewCrops[review.key] == nil else { continue }
+                guard review.key != "coins", review.key != "gems",
+                      now >= nextOcr, reviewCrops[review.key] == nil else { continue }
             }
             let region = normalizedRegion(review.region, width: width, height: height)
             if let crop = counterImage(from: image, region: region, enlarge: false),
                let data = Self.reviewCrop(from: crop) {
                 reviewCrops[review.key] = data
-                if isList { nextListCrop = now + 0.75 }
+                if isList { nextListCrop = now + 2 }
             }
         }
         apply(inventories, flow: flow)
@@ -286,27 +296,16 @@ final class SampleHandler: RPBroadcastSampleHandler {
         let rect = CGRect(x: bounds.minX + CGFloat(region.left), y: bounds.maxY - CGFloat(region.bottom),
                           width: CGFloat(width), height: CGFloat(height))
         guard bounds.contains(rect), let bitmap = imageContext.createCGImage(image, from: rect) else { return false }
-        var rgba = [UInt8](repeating: 0, count: width * height * 4)
-        let rendered = rgba.withUnsafeMutableBytes { buffer -> Bool in
+        var grayscale = Data(count: width * height)
+        let rendered = grayscale.withUnsafeMutableBytes { buffer -> Bool in
             guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
-                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
-                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
+                                          bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                                          bitmapInfo: CGImageAlphaInfo.none.rawValue)
             else { return false }
             context.draw(bitmap, in: CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
             return true
         }
         guard rendered else { return false }
-        let pixels = KotlinByteArray(size: Int32(width * height))
-        var grayscale = Data(count: width * height)
-        for index in 0..<(width * height) {
-            let offset = index * 4
-            let red = Int(rgba[offset]) * 299
-            let green = Int(rgba[offset + 1]) * 587
-            let blue = Int(rgba[offset + 2]) * 114
-            let intensity = UInt8((red + green + blue) / 1000)
-            grayscale[index] = intensity
-            pixels.set(index: Int32(index), value: Int8(bitPattern: intensity))
-        }
         if let clip = flow.inventoryClip(), let id = capture.sessionID {
             if inventoryWriters[clip.key] == nil, capture.inventoryClips?[clip.key] == nil {
                 do {
@@ -321,7 +320,14 @@ final class SampleHandler: RPBroadcastSampleHandler {
             }
             inventoryWriters[clip.key]?.append(grayscale, millis: frameMillis)
         }
-        flow.offerInventoryPixels(pixels: pixels, nowMillis: Int64(now * 1000))
+        let millis = Int64(now * 1000)
+        if flow.needsInventoryEndCheck(nowMillis: millis) {
+            let pixels = KotlinByteArray(size: Int32(grayscale.count))
+            for (index, intensity) in grayscale.enumerated() {
+                pixels.set(index: Int32(index), value: Int8(bitPattern: intensity))
+            }
+            flow.offerInventoryPixels(pixels: pixels, nowMillis: millis)
+        }
         return true
     }
 
@@ -340,7 +346,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 capture.manualFields = fields
             }
             _ = flow.deferCounter(key: key)
-            if flow.requiresManualEntry(key: key) {
+            if flow.requiresManualEntry(key: key) || key == "coins" || key == "gems" {
                 var suggestions = capture.counterSuggestions ?? [:]
                 suggestions[key] = flow.counterSuggestions(key: key).map(\.value)
                 capture.counterSuggestions = suggestions
@@ -453,7 +459,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         capture.updatedAt = Date()
         persist()
         if changed { DiagnosticEvents.broadcast.record("scan.instruction_changed", flow.gameScreenName) }
-        if notify && changed { promptResource(instruction) }
+        if notify && changed && !flow.isWaitingForHomeWallet() { promptResource(instruction) }
     }
 
     private func promptResource(_ instruction: String) {

@@ -197,7 +197,12 @@ explicitly selected or replaced before submitting the results.
 
 The notification gate requires the temporary banner style. Resource OCR waits
 five seconds after Botyslaw posts an instruction so its banner can clear.
-Inventory frames continue to be sampled during the wait.
+Inventory frames continue to be sampled during the wait. The home step waits
+for the wallet after the hammer read. It sends the next navigation prompt
+after both balances are confirmed or their retries are exhausted. Wallet
+review crops require a detected counter instead of a reference rectangle.
+The broadcast logs ReplayKit delivery and busy-frame drops separately from the
+stored clip cadence.
 
 ## Resource scan timing
 
@@ -219,7 +224,10 @@ reference. Inconclusive shapes fall back to fast Vision.
 The broadcast writes timestamped grayscale grid crops to App Group files and
 checks the visible end during the scan. After a normal broadcast finish, the
 app replays the crops off the main thread, then opens Results. The estimator
-combines adjacent-frame motion with the last visible partial row. An
+combines adjacent-frame motion with the last visible partial row. Offline
+replay also feeds the complete clip to the Android scroll analyzer. Its
+fallback requires a visible end and a result without a recorded failure or
+low-confidence flag. An
 unrecognized frame such as Control Center cannot by itself close the list.
 The app removes the local mount clip after saving the results. The last pet
 clip remains local until upload or the start of another resource scan. Only an

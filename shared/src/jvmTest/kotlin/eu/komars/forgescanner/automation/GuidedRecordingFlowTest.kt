@@ -297,7 +297,7 @@ class GuidedRecordingFlowTest {
     @Test fun tracksTheRecordedPetListAcrossTheControlCenterAtNormalAndFasterSpeeds() {
         val file = System.getenv("BOTYSLAW_IPAD_PETS_RGB")?.let(::File) ?: return
         for (speed in listOf(0.5, 0.75, 1.0, 1.25, 1.5, 2.0)) {
-            val result = replayRecordedPetList(file, speed)
+            val result = requireNotNull(replayRecordedPetList(file, speed))
             println("Pet replay speed=$speed count=${result.value}")
             assertTrue(result.abbreviated)
             if (speed in 1.0..1.5) {
@@ -330,7 +330,15 @@ class GuidedRecordingFlowTest {
         assertEquals(RecordingValue("mounts", 0, false), replay.finish())
     }
 
-    private fun replayRecordedPetList(file: File, speed: Double): RecordingValue {
+    @Test fun sparsePetClipDoesNotPublishALargeUndercount() {
+        val file = System.getenv("BOTYSLAW_IPAD_PETS_RGB")?.let(::File) ?: return
+        val reading = replayRecordedPetList(file, speed = 1.0, sampleStep = 3.8, missingFrames = 900..923)
+        assertTrue(reading == null || reading.value in 552..572, "Sparse replay returned $reading")
+    }
+
+    private fun replayRecordedPetList(
+        file: File, speed: Double, sampleStep: Double = 2.0, missingFrames: IntRange = IntRange.EMPTY
+    ): RecordingValue? {
         val width = 360
         val height = 480
         val input = ByteArray(width * height * 3)
@@ -347,7 +355,8 @@ class GuidedRecordingFlowTest {
             while (stream.readNBytes(input, 0, input.size) == input.size) {
                 val index = frame++
                 if (index < nextFrame.roundToInt()) continue
-                nextFrame += 2 * speed
+                nextFrame += sampleStep * speed
+                if (index in missingFrames) continue
                 val time = (index * 1000 / frameRate / speed).roundToInt().toLong() + 1
                 if (flow.inventorySamplingRegion() == null || time >= nextScreenCheck) {
                     for (i in pixels.indices) {
@@ -382,7 +391,9 @@ class GuidedRecordingFlowTest {
         assertTrue(!savedBeforeControlCenter)
         val replay = RecordingInventoryReplay(requireNotNull(metadata))
         records.forEach { (millis, pixels) -> replay.offer(pixels, millis) }
-        return requireNotNull(replay.finish()) { replay.diagnostic ?: "No crop captured" }
+        val reading = replay.finish()
+        println("Pet diagnostics: ${replay.diagnostic}")
+        return reading
     }
 
     private fun loadTabletScreenshot(path: String): Triple<Int, Int, IntArray> {
@@ -398,6 +409,45 @@ class GuidedRecordingFlowTest {
             graphics.dispose()
         }
         return Triple(width, height, scaled.getRGB(0, 0, width, height, null, 0, width))
+    }
+
+    @Test fun waitsForTopCountersAfterTheHammersOnIPad() {
+        val path = System.getenv("BOTYSLAW_IPAD_HOME_FIXTURE") ?: return
+        val (width, height, clear) = loadTabletScreenshot(path)
+        val blocked = clear.copyOf()
+        for (y in 0 until 28) for (x in 245 until width) blocked[y * width + x] = 0xffdddddd.toInt()
+        val flow = GuidedRecordingFlow(deferInventoryCounting = true)
+        val first = flow.regions(width, height, blocked)
+        assertTrue(first.any { it.key == "hammers" })
+        assertTrue(first.none { it.key == "coins" || it.key == "gems" })
+        repeat(2) { flow.observe(mapOf("hammers" to "8233")) }
+        assertTrue(flow.isWaitingForHomeWallet())
+        assertTrue(flow.instruction().contains("monety i diamenty"))
+        repeat(3) { assertTrue(flow.countersDueForManualReview().isEmpty()) }
+
+        val visible = flow.regions(width, height, clear)
+        assertTrue(visible.any { it.key == "coins" })
+        assertTrue(visible.any { it.key == "gems" })
+        val wallet = mapOf("coins" to "2.83m", "gems" to "40")
+        repeat(2) { assertTrue(flow.observe(wallet).isEmpty()) }
+        assertEquals(mapOf("coins" to 2_830_000L, "gems" to 40L), flow.observe(wallet).associate { it.key to it.value })
+        assertFalse(flow.isWaitingForHomeWallet())
+        assertTrue(flow.instruction().contains("wierzchowców"))
+    }
+
+    @Test fun walletTimeoutAllowsTheScanToContinue() {
+        val path = System.getenv("BOTYSLAW_IPAD_HOME_FIXTURE") ?: return
+        val (width, height, pixels) = loadTabletScreenshot(path)
+        val flow = GuidedRecordingFlow(deferInventoryCounting = true)
+        flow.regions(width, height, pixels)
+        repeat(2) { flow.observe(mapOf("hammers" to "8233")) }
+        repeat(9) { assertTrue(flow.countersDueForManualReview().isEmpty()) }
+        assertEquals(setOf("coins", "gems"), flow.countersDueForManualReview().toSet())
+        flow.deferCounter("coins")
+        flow.deferCounter("gems")
+        assertFalse(flow.isWaitingForHomeWallet())
+        assertFalse(flow.requiresManualEntry("coins"))
+        assertFalse(flow.requiresManualEntry("gems"))
     }
 
     @Test fun confirmsCountersFromTwoConsecutiveFramesOnTheGameScreen() {

@@ -11,7 +11,8 @@ class RecordingInventoryReplay(clip: RecordingInventoryClip) {
     private val inventory = RecordingInventory(
         if (clip.key == "mounts") GameScreenKind.MOUNTS else GameScreenKind.PETS,
         clip.key, if (clip.key == "mounts") 1 else 3, clip.width, clip.height,
-        PixelRegion(0, 0, clip.width, clip.height), clip.pitch.roundToInt().coerceAtLeast(8), clip.pitch
+        PixelRegion(0, 0, clip.width, clip.height), clip.pitch.roundToInt().coerceAtLeast(8), clip.pitch,
+        replayFullSequence = true
     )
 
     fun offer(pixels: ByteArray, nowMillis: Long) = inventory.offerCrop(pixels, nowMillis)

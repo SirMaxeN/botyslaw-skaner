@@ -37,9 +37,10 @@ class GuidedRecordingFlow(private val deferInventoryCounting: Boolean = false) {
     private val manualReview = mutableSetOf<String>()
     private val suggestions = mutableMapOf<String, MutableMap<RecordingValue, Int>>()
     private val counterAttempts = mutableMapOf<String, Int>()
+    private val reviewedHomeWallet = mutableSetOf<String>()
 
     fun canDeferCounter(key: String): Boolean =
-        (key in REQUIRED_COUNTERS || key in TECHNOLOGY_COUNTERS) && key !in accepted && key !in deferredOnScreen
+        (key in REQUIRED_COUNTERS || key in TECHNOLOGY_COUNTERS || (deferInventoryCounting && key in HOME_WALLET)) && key !in accepted && key !in deferredOnScreen
 
     private fun pendingRequiredCounters(): List<String> =
         fields[previousScreen].orEmpty().map { it.key }.filter(::canDeferCounter)
@@ -55,6 +56,7 @@ class GuidedRecordingFlow(private val deferInventoryCounting: Boolean = false) {
     fun deferCounter(key: String): RecordingValue? {
         if (!canDeferCounter(key)) return null
         deferredOnScreen.add(key)
+        if (key in HOME_WALLET) reviewedHomeWallet.add(key)
         if (key in REQUIRED_COUNTERS) manualReview.add(key)
         reviewSkippedMountList()
         return counterSuggestions(key).firstOrNull()
@@ -63,6 +65,10 @@ class GuidedRecordingFlow(private val deferInventoryCounting: Boolean = false) {
     fun counterSuggestions(key: String): List<RecordingValue> =
         suggestions[key].orEmpty().entries.sortedByDescending { it.value }
             .map { it.key }.distinctBy { it.value }.take(3)
+
+    fun isWaitingForHomeWallet(): Boolean =
+        deferInventoryCounting && previousScreen == GameScreenKind.HOME && resolved("hammers") &&
+            HOME_WALLET.any { it !in accepted && it !in reviewedHomeWallet }
 
     private fun resolved(key: String): Boolean = key in accepted || key in manualReview
 
@@ -104,6 +110,9 @@ class GuidedRecordingFlow(private val deferInventoryCounting: Boolean = false) {
     fun inventoryClip(): RecordingInventoryClip? = inventory?.takeIf { it.kind == previousScreen }?.let {
         RecordingInventoryClip(it.key, it.region.width, it.region.height, it.pitch)
     }
+
+    fun needsInventoryEndCheck(nowMillis: Long): Boolean =
+        inventory?.needsEndCheck(nowMillis) == true
 
     fun offerInventoryPixels(pixels: ByteArray, nowMillis: Long) {
         val current = inventory ?: return
@@ -298,6 +307,7 @@ class GuidedRecordingFlow(private val deferInventoryCounting: Boolean = false) {
         }
         return guidedInventory?.instruction() ?: when {
             !resolved("hammers") -> "Otwórz ekran główny gry i pokaż licznik młotków."
+            isWaitingForHomeWallet() -> "Zostań na ekranie głównym. Sprawdzam monety i diamenty."
             !mountCountersResolved() -> "Otwórz przyzywanie wierzchowców i pokaż klucze oraz koszt x1."
             previousScreen == GameScreenKind.MOUNTS && ("mounts" in accepted || "mounts" in recordedInventories) ->
                 "Koniec listy wierzchowców. Zamknij ją i otwórz umiejętności."
@@ -314,6 +324,7 @@ class GuidedRecordingFlow(private val deferInventoryCounting: Boolean = false) {
     private companion object {
         const val MAX_COUNTER_ATTEMPTS = 10
         val STRICT_COUNTERS = setOf("coins", "gems", "skill_tickets", "mount_keys")
+        val HOME_WALLET = setOf("coins", "gems")
         val TECHNOLOGY_COUNTERS = setOf("red_vials", "green_vials")
         const val INVENTORY_LAYOUT_TIMEOUT_MILLIS = 8_000L
         val MOUNT_MULTIPLIER = Regex("[x×]\\s*1(?![0-9])", RegexOption.IGNORE_CASE)
