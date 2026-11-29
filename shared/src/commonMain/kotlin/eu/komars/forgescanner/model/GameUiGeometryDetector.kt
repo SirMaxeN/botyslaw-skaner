@@ -18,6 +18,7 @@ class GameUiGeometryDetector(private val width: Int, private val height: Int, pr
         val x get() = (box.left + box.right) / 2.0
         val y get() = (box.top + box.bottom) / 2.0
     }
+    val compactTabletLayout = allowTabletAspect && height < width * 1.5
     private val valid = width >= 100 && height >= width * (if (allowTabletAspect) 1.25 else 1.5) && height <= width * 2.8 &&
         width.toLong() * height <= 600_000 && pixels.size.toLong() == width.toLong() * height
     private fun red(color: Int) = channel(color, 16) > 145 && channel(color, 8) < 155 && channel(color, 0) < 180
@@ -107,7 +108,15 @@ class GameUiGeometryDetector(private val width: Int, private val height: Int, pr
             AutoScanStep.CLOSE_RESEARCH -> close.takeIf { kind==GameScreenKind.SKILLS || kind==GameScreenKind.PETS || kind==GameScreenKind.TECHNOLOGY }
             // Top-bar extras: icon + number (grey pill on the tabs screens, plain text on the home screen).
             AutoScanStep.COINS, AutoScanStep.GEMS, AutoScanStep.SHELLS, AutoScanStep.RED_VIALS, AutoScanStep.GREEN_VIALS ->
-                TopCounters.forField(requireNotNull(step.target).field, kind, width, height, pixels)
+                when {
+                    compactTabletLayout && kind == GameScreenKind.PETS && step == AutoScanStep.SHELLS ->
+                        tabletTopBar(0)
+                    compactTabletLayout && kind == GameScreenKind.TECHNOLOGY && step == AutoScanStep.RED_VIALS ->
+                        tabletTopBar(0)
+                    compactTabletLayout && kind == GameScreenKind.TECHNOLOGY && step == AutoScanStep.GREEN_VIALS ->
+                        tabletTopBar(1)
+                    else -> TopCounters.forField(requireNotNull(step.target).field, kind, width, height, pixels)
+                }
             else -> null
         } ?: return null
         if (step.isInventory) return GameUiProposal(box, .84f,
@@ -119,6 +128,20 @@ class GameUiGeometryDetector(private val width: Int, private val height: Int, pr
             if(numeric) box else null)
     }
 
+    private fun tabletTopBar(index: Int): PixelRegion? {
+        val bars = grays.filter { part ->
+            part.box.left < width * .08 && part.box.right <= width * .19 &&
+                part.box.width in (width * .08).toInt()..(width * .16).toInt() &&
+                part.box.height in (height * .012).toInt()..(height * .033).toInt() &&
+                part.box.bottom < height * .115 && part.box.width > part.box.height * 2
+        }.sortedBy { it.box.top }
+        val expectedCount = if (screenKind() == GameScreenKind.TECHNOLOGY) 2 else 1
+        if (bars.size != expectedCount) return null
+        val bar = bars[index].box
+        val padding = max(2, bar.height / 4)
+        return clamp(PixelRegion(bar.left, bar.top - padding, bar.right + padding, bar.bottom + padding))
+    }
+
     private fun mountViewport(): PixelRegion? {
         val panel = mountModal ?: return null
         val button = summonButtons.singleOrNull() ?: return null
@@ -127,7 +150,7 @@ class GameUiGeometryDetector(private val width: Int, private val height: Int, pr
         val top = max(header.bottom, (keys?.bottom ?: header.bottom) + 3)
         val bottom = button.box.top - max(5, (panel.height * .015).toInt())
         val box = PixelRegion(panel.left + inset, top, panel.right - inset, bottom)
-        return box.takeIf { it.width >= width * .75 && it.height >= it.width * .65 }
+        return box.takeIf { it.width >= width * (if (compactTabletLayout) .50 else .75) && it.height >= it.width * .65 }
     }
 
     private fun petsViewport(): PixelRegion? {
@@ -135,18 +158,20 @@ class GameUiGeometryDetector(private val width: Int, private val height: Int, pr
         if (selectedTab() != 1) return null
         val button = summonButtons.singleOrNull() ?: return null
         val equipment = darks.filter { part ->
-            part.box.width >= width * .70 && part.box.height in (height * .025).toInt()..(height * .105).toInt() &&
+            part.box.width >= width * (if (compactTabletLayout) .48 else .70) && part.box.height in (height * .025).toInt()..(height * .105).toInt() &&
                 part.box.top > height * .30 && part.box.bottom < button.box.top &&
                 part.box.bottom < strip.top && abs(part.x - width * .5) < width * .10
         }.singleOrNull() ?: return null
         val headers = grays.filter { part ->
-            part.box.top in (height * .035).toInt()..(height * .10).toInt() &&
-                part.box.bottom <= height * .13 && part.box.width in (width * .12).toInt()..(width * .30).toInt() &&
+            part.box.top in (height * (if (compactTabletLayout) .02 else .035)).toInt()..(height * .10).toInt() &&
+                part.box.bottom <= height * .13 && part.box.width in (width * (if (compactTabletLayout) .09 else .12)).toInt()..(width * .30).toInt() &&
                 part.box.height in (height * .012).toInt()..(height * .045).toInt()
         }
         val headerBottom = headers.maxOfOrNull { it.box.bottom } ?: return null
-        val top = headerBottom + max(5, (width * .055).toInt())
-        val side = (width * .035).toInt()
+        val top = headerBottom + max(5, (width * (if (compactTabletLayout) .025 else .055)).toInt())
+        val side = if (compactTabletLayout) {
+            max(0, (width - equipment.box.width) / 2 - (width * .025).toInt())
+        } else (width * .035).toInt()
         val bottom = equipment.box.top - max(4, (width * .012).toInt())
         return PixelRegion(side, top, width - side, bottom).takeIf { it.height >= it.width * .65 }
     }
@@ -173,7 +198,7 @@ class GameUiGeometryDetector(private val width: Int, private val height: Int, pr
     }
 
     private fun centralButton(button:Component)=button.x in width*.4..width*.6 && button.y in height*.45..height*.84 &&
-        button.box.width in (width*.25).toInt()..(width*.48).toInt() &&
+        button.box.width in (width * (if (compactTabletLayout) .17 else .25)).toInt()..(width*.48).toInt() &&
         button.box.height in (height*.04).toInt()..(height*.13).toInt() &&
         button.box.width.toDouble()/button.box.height in 1.5..4.0
 
@@ -181,7 +206,7 @@ class GameUiGeometryDetector(private val width: Int, private val height: Int, pr
         val x = close ?: return null
         if (tabs != null) return null
         return components(::white).filter { panel ->
-            panel.box.width >= width * .75 && panel.box.height >= height * .35 &&
+            panel.box.width >= width * (if (compactTabletLayout) .50 else .75) && panel.box.height >= height * .35 &&
                 panel.box.top in (height * .12).toInt()..(height * .40).toInt() &&
                 abs(panel.x - width * .5) <= width * .10 &&
                 abs(panel.box.bottom - (x.top + x.bottom) * .5) <= height * .08
@@ -230,7 +255,7 @@ class GameUiGeometryDetector(private val width: Int, private val height: Int, pr
     private fun summonZone(): PixelRegion? {
         tabs?.let { strip ->
             val bounds = when (selectedTab()) {
-                0 -> (strip.top - height * .20).toInt() to strip.top - 2
+                0 -> (strip.top - height * (if (compactTabletLayout) .12 else .20)).toInt() to strip.top - 2
                 1 -> (strip.top - height * .35).toInt() to (strip.top - height * .17).toInt()
                 else -> return null
             }
@@ -262,6 +287,9 @@ class GameUiGeometryDetector(private val width: Int, private val height: Int, pr
             val digits = PixelRegion(max(icon.box.right + 2, (button.box.left + button.box.width * .40).toInt()),
                 rowTop, button.box.right - 3, button.box.bottom - 1)
             if (digits.width < button.box.width * .30 || !numericGlyphs(digits)) return@mapNotNull null
+            if (compactTabletLayout) {
+                return@mapNotNull clamp(PixelRegion(button.box.left, button.box.top, button.box.right, button.box.bottom))
+            }
             val inset = max(2, (button.box.width * .04).toInt())
             val top = max((button.box.top + button.box.height * .30).toInt(),
                 min(rowTop, icon.box.top) - max(4, (button.box.height * .15).toInt()))

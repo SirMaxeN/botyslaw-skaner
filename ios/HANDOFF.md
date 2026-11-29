@@ -147,6 +147,15 @@ The detector locates the gray base relative to the blue Forge button each frame.
 The private screenshot is not in Git. Set `BOTYSLAW_IPAD_HOME_FIXTURE` to its
 local path to run the geometry test, including a translated control panel.
 
+## iPad resource screen fixtures
+
+Keep the private iPad screenshots under the ignored folder
+`.local/ipad-resource-fixtures` and set `BOTYSLAW_IPAD_SCREEN_FIXTURES` to that
+folder before running `:shared:jvmTest`. The test checks the mount dialog,
+skill summon controls, pet list, and technology wallet at the broadcast's
+360-pixel analysis width. It verifies the cost multiplier from supplied OCR
+text. Apple Vision and ReplayKit still need a device test.
+
 ## Remote iOS diagnostics
 
 The app and the ReplayKit extension write separate bounded JSONL timelines in
@@ -171,8 +180,10 @@ are not recorded in this timeline.
 
 ## Manual review after OCR retries
 
-A required counter that remains unconfirmed after six OCR cycles is marked
-for manual entry. The scan moves on and keeps its local crop when available.
+A required counter that remains unconfirmed after six read cycles on its
+recognized game screen is marked for manual entry. Cycles count even when no
+counter region is detected. The scan moves on and keeps its local crop when
+available.
 The Results screen can offer an unconfirmed numeric candidate, which must be
 explicitly selected or replaced before submitting the results.
 

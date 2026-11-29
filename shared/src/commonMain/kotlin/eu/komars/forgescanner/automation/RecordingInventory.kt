@@ -61,7 +61,7 @@ internal class RecordingInventory(
             }
             val rough = detector.detect(target.first)?.region ?: return null
             val frame = GrayScrollFrame(width, height, ByteArray(pixels.size) { gray(pixels[it]) })
-            val grid = GridGeometryDetector().detect(frame, rough) ?: return null
+            val grid = GridGeometryDetector().detect(frame, rough, compactViewport = detector.compactTabletLayout) ?: return null
             val region = PixelRegion(grid.region.left, rough.top, grid.region.right, minOf(rough.bottom, grid.region.bottom))
             if (region.width < 20 || region.height < 16) return null
             return RecordingInventory(kind, target.second, target.third, width, height, region, grid.rowHeight.roundToInt().coerceAtLeast(8))

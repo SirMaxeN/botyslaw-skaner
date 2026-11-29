@@ -22,8 +22,6 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var battleReader: RecordingBattleReader?
     private var battleResult: BattleCapture?
     private var reviewCrops: [String: Data] = [:]
-    private var counterAttempts: [String: Int] = [:]
-    private static let maxCounterAttempts = 6
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         queue.sync {
@@ -40,7 +38,6 @@ final class SampleHandler: RPBroadcastSampleHandler {
             DiagnosticEvents.broadcast.record("broadcast.started", mode.rawValue)
             logger.info("ReplayKit broadcast started.")
             reviewCrops.removeAll()
-            counterAttempts.removeAll()
             if mode != .resources {
                 Notifier.shared.prompt("Przejdź do Forge Master i otwórz profil wybranej postaci.")
                 return
@@ -140,7 +137,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             nextOcr = now + 0.8
             return
         }
-        guard now >= nextOcr, !proposals.isEmpty else {
+        guard now >= nextOcr, !proposals.isEmpty || flow.hasPendingRequiredCounters() else {
             if !inventories.isEmpty { apply(inventories, flow: flow) }
             return
         }
@@ -162,7 +159,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
             guard let region = regions[key] else { continue }
             autoreleasepool {
                 if traceOcr { DiagnosticEvents.broadcast.record("scan.ocr_crop_begin", key) }
-                guard let crop = counterImage(from: image, region: region, enlarge: key == "hammers") else {
+                let required = flow.canDeferCounter(key: key)
+                guard let crop = counterImage(from: image, region: region, enlarge: required) else {
                     if traceOcr { DiagnosticEvents.broadcast.record("scan.ocr_crop_failed", key) }
                     return
                 }
@@ -170,7 +168,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 let text: String?
                 do {
                     let fast = try VisionOcr.recognizeCounter(crop)
-                    if fast == nil && key == "hammers" {
+                    if required && !(fast.map { flow.isCounterReadingUsable(key: key, text: $0) } ?? false) {
                         if traceOcr { DiagnosticEvents.broadcast.record("scan.ocr_accurate_retry", key) }
                         text = try VisionOcr.recognizeCounter(crop, level: .accurate)
                     } else {
@@ -195,7 +193,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             DiagnosticEvents.broadcast.record("scan.ocr", "regions=\(regions.count), readings=\(readings.count)")
         }
         let confirmed = inventories + flow.observe(textByCounter: readings)
-        let deferred = deferUnreadCounters(in: regions.keys.sorted(), flow: flow)
+        let deferred = deferUnreadCounters(flow: flow, detectedRegions: Set(regions.keys))
         apply(confirmed, flow: flow, notify: !deferred)
         if deferred {
             capture.reviewCrops = reviewCrops
@@ -205,11 +203,9 @@ final class SampleHandler: RPBroadcastSampleHandler {
         }
     }
 
-    private func deferUnreadCounters(in keys: [String], flow: GuidedRecordingFlow) -> Bool {
+    private func deferUnreadCounters(flow: GuidedRecordingFlow, detectedRegions: Set<String>) -> Bool {
         var deferred = false
-        for key in keys where flow.canDeferCounter(key: key) {
-            counterAttempts[key, default: 0] += 1
-            guard counterAttempts[key, default: 0] >= Self.maxCounterAttempts else { continue }
+        for key in flow.countersDueForManualReview() {
             var fields = capture.manualFields ?? []
             fields.insert(key)
             capture.manualFields = fields
@@ -217,6 +213,9 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 var suggestions = capture.suggestedValues ?? [:]
                 suggestions[key] = suggestion.value
                 capture.suggestedValues = suggestions
+            }
+            if !detectedRegions.contains(key) {
+                DiagnosticEvents.broadcast.record("scan.counter_region_missing", key)
             }
             DiagnosticEvents.broadcast.record("scan.counter_manual_review", key)
             deferred = true

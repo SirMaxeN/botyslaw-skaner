@@ -13,10 +13,10 @@ class GridGeometryDetector {
         val y get() = (top + bottom) / 2.0
     }
 
-    fun detect(frame: GrayScrollFrame, rough: PixelRegion, columns: Int = 5): Geometry? {
+    fun detect(frame: GrayScrollFrame, rough: PixelRegion, columns: Int = 5, compactViewport: Boolean = false): Geometry? {
         require(columns in 1..12)
-        val expected = frame.width.toDouble() / columns
-        val padding = (expected * 0.7).roundToInt()
+        val expected = (if (compactViewport) rough.width else frame.width).toDouble() / columns
+        val padding = if (compactViewport) 0 else (expected * 0.7).roundToInt()
         val search = PixelRegion((rough.left - padding).coerceAtLeast(0), (rough.top - padding).coerceAtLeast(0),
             (rough.right + padding).coerceAtMost(frame.width), (rough.bottom + padding).coerceAtMost(frame.height))
         if (search.width <= 0 || search.height <= 0) return null
@@ -80,7 +80,8 @@ class GridGeometryDetector {
                 if (b - a >= frame.width * .75) a to b + 1 else null
             }
         }
-        val panel = whiteSpans.maxByOrNull { it.second - it.first } ?: (0 to frame.width)
+        val panel = if (compactViewport) rough.left to rough.right
+            else whiteSpans.maxByOrNull { it.second - it.first } ?: (0 to frame.width)
         val pitch = if (distances.isEmpty()) (panel.second - panel.first).toDouble() / columns
             else distances[distances.size / 2]
         if (pitch < 8) return null

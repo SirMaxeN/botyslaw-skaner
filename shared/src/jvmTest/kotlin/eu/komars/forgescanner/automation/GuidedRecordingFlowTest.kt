@@ -38,6 +38,43 @@ class GuidedRecordingFlowTest {
         assertTrue(flow.instruction().contains("młotków"))
     }
 
+    @Test fun mountCountersReachManualReviewEvenWhenNeitherRegionIsDetected() {
+        val width = 360
+        val height = 480
+        val pixels = IntArray(width * height)
+        fun fill(left: Int, top: Int, right: Int, bottom: Int, color: Int) {
+            for (y in top until bottom) for (x in left until right) pixels[y * width + x] = color
+        }
+        fill(20, 105, 340, 389, 0xffffff)
+        fill(121, 325, 239, 355, 0x00aaff)
+        for (dy in -12..12) for (dx in -12..12) {
+            if (dx * dx + dy * dy <= 144) pixels[(384 + dy) * width + 180 + dx] = 0xdd3030
+        }
+        for (offset in -5..5) {
+            pixels[(384 + offset) * width + 180 + offset] = 0xffffff
+            pixels[(384 + offset) * width + 180 - offset] = 0xffffff
+        }
+
+        val flow = GuidedRecordingFlow()
+        flow.deferCounter("hammers")
+        repeat(5) {
+            assertTrue(flow.regions(width, height, pixels).isEmpty())
+            assertEquals("mounts", flow.gameScreenName)
+            assertTrue(flow.hasPendingRequiredCounters())
+            assertTrue(flow.countersDueForManualReview().isEmpty())
+        }
+        flow.regions(width, height, IntArray(width * height))
+        assertFalse(flow.hasPendingRequiredCounters())
+        assertTrue(flow.countersDueForManualReview().isEmpty())
+
+        flow.regions(width, height, pixels)
+        val deferred = flow.countersDueForManualReview()
+        assertEquals(listOf("mount_keys", "mount_cost"), deferred)
+        deferred.forEach { assertEquals(null, flow.deferCounter(it)) }
+        assertFalse(flow.hasPendingRequiredCounters())
+        assertTrue(flow.instruction().contains("umiejętności"))
+    }
+
     @Test fun deferringHammersMovesToMountsWithoutConfirmingAValue() {
         val flow = GuidedRecordingFlow()
         assertTrue(flow.instruction().contains("młotków"))
@@ -50,18 +87,7 @@ class GuidedRecordingFlowTest {
 
     @Test fun locatesHammerDigitsOnTheIPadHomeScreen() {
         val path = System.getenv("BOTYSLAW_IPAD_HOME_FIXTURE") ?: return
-        val source = requireNotNull(ImageIO.read(File(path)))
-        val width = 360
-        val height = source.height * width / source.width
-        val scaled = BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB)
-        val graphics = scaled.createGraphics()
-        try {
-            graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
-            graphics.drawImage(source, 0, 0, width, height, null)
-        } finally {
-            graphics.dispose()
-        }
-        val pixels = scaled.getRGB(0, 0, width, height, null, 0, width)
+        val (width, height, pixels) = loadTabletScreenshot(path)
         val flow = GuidedRecordingFlow()
         val hammer = flow.regions(width, height, pixels).single { it.key == "hammers" }.region
         assertEquals("home", flow.gameScreenName)
@@ -92,6 +118,74 @@ class GuidedRecordingFlowTest {
         }
         val moved = GuidedRecordingFlow().regions(width, height, shifted).single { it.key == "hammers" }.region
         assertEquals(PixelRegion(hammer.left + dx, hammer.top + dy, hammer.right + dx, hammer.bottom + dy), moved)
+    }
+
+    @Test fun ipadResourceScreensLocateCountersAndAdvanceThroughLists() {
+        val directory = System.getenv("BOTYSLAW_IPAD_SCREEN_FIXTURES") ?: return
+        val flow = GuidedRecordingFlow()
+        flow.deferCounter("hammers")
+
+        var nextFrameMillis = 100L
+        fun visit(name: String, screen: String, numbers: Map<String, PixelRegion>) {
+            val (width, height, pixels) = loadTabletScreenshot(File(directory, name).path)
+            val regions = flow.regions(width, height, pixels, nextFrameMillis).associate { it.key to it.region }
+            assertEquals(screen, flow.gameScreenName)
+            numbers.forEach { (key, expected) ->
+                val actual = regions.getValue(key)
+                assertTrue(actual.left <= expected.left && actual.top <= expected.top &&
+                    actual.right >= expected.right && actual.bottom >= expected.bottom, "$key: $actual misses $expected")
+                assertTrue(actual.width < width / 4, "$key: oversized region $actual")
+            }
+            repeat(24) {
+                nextFrameMillis += 75
+                flow.regions(width, height, pixels, nextFrameMillis)
+            }
+            nextFrameMillis += 75
+        }
+
+        visit("IMG_0331.PNG", "mounts", mapOf(
+            "mount_keys" to PixelRegion(176, 121, 191, 127),
+            "mount_cost" to PixelRegion(179, 337, 194, 346)
+        ))
+        assertFalse(flow.isCounterReadingUsable("mount_cost", "Przyzwij x10\n490"))
+        val mountText = mapOf("mount_keys" to "283", "mount_cost" to "Przyzwij x1\n49")
+        assertTrue(flow.observe(mountText).isEmpty())
+        assertEquals(mapOf("mount_keys" to 283L, "mount_cost" to 49L), flow.observe(mountText).associate { it.key to it.value })
+        assertTrue(flow.instruction().contains("koniec listy"))
+
+        visit("IMG_0332.PNG", "skills", mapOf(
+            "skill_tickets" to PixelRegion(28, 14, 50, 21),
+            "skill_cost_x5" to PixelRegion(177, 372, 197, 382)
+        ))
+        assertEquals(listOf(RecordingValue("mounts", 0, false)), flow.takeInventoryResults())
+        assertFalse(flow.isCounterReadingUsable("skill_cost_x5", "Przyzwij x1\n38"))
+        val skillText = mapOf("skill_tickets" to "5.07k", "skill_cost_x5" to "Przyzwij x5\n188")
+        assertTrue(flow.observe(skillText).isEmpty())
+        assertEquals(mapOf("skill_tickets" to 5070L, "skill_cost_x5" to 188L), flow.observe(skillText).associate { it.key to it.value })
+
+        visit("IMG_0333.PNG", "pets", mapOf("shells" to PixelRegion(27, 14, 50, 21)))
+        assertTrue(flow.instruction().contains("wspólny rząd"))
+
+        visit("IMG_0334.PNG", "technology", mapOf(
+            "red_vials" to PixelRegion(28, 14, 50, 21),
+            "green_vials" to PixelRegion(28, 36, 50, 43)
+        ))
+        assertEquals(listOf(RecordingValue("pets", 17, true)), flow.takeInventoryResults())
+    }
+
+    private fun loadTabletScreenshot(path: String): Triple<Int, Int, IntArray> {
+        val source = requireNotNull(ImageIO.read(File(path)))
+        val width = 360
+        val height = source.height * width / source.width
+        val scaled = BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB)
+        val graphics = scaled.createGraphics()
+        try {
+            graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+            graphics.drawImage(source, 0, 0, width, height, null)
+        } finally {
+            graphics.dispose()
+        }
+        return Triple(width, height, scaled.getRGB(0, 0, width, height, null, 0, width))
     }
 
     @Test fun confirmsCountersFromTwoConsecutiveFramesOnTheGameScreen() {
