@@ -1,6 +1,11 @@
 # Change log
 
 
+## 1.7.7 (74) — Google Play (2026-11-30)
+
+- Detect stalled pet and mount inventories even when the last row animates, and request manual input when the gesture-based estimate diverges substantially from the observed count.
+- Fetch the latest supporters list before showing the thank-you screen, using the local copy when the server is unavailable.
+
 ## 1.7.6 (73) — Google Play (2026-11-28, skill rarity colours in the profile editor)
 
 - The skill pickers in the manual profile editor show each skill's rarity with a coloured dot, like the fairy picker: ⚪ common, 🟢 rare, 🔵 epic, 🟡 legendary, 🔴 ultimate, 🟣 mythic (three skills per rarity, per forgemaster.pro). Selection and saved data are unchanged.
