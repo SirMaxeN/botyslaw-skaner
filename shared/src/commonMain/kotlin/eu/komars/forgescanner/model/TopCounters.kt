@@ -106,8 +106,8 @@ object TopCounters {
             // The player's power (yellow swords under the nick) is on the left; the coin crown is right of centre.
             Icon.CROWN -> found.filter { it.icon == Icon.CROWN && it.region.left > w * 9 / 20 }.minByOrNull { it.region.top }?.region?.takeIf { screen == GameScreenKind.HOME }
             Icon.SHELL -> left.firstOrNull()?.region?.takeIf { screen == GameScreenKind.PETS }
-            Icon.RED -> (left.firstOrNull { it.icon == Icon.RED } ?: left.getOrNull(0))?.region?.takeIf { screen == GameScreenKind.TECHNOLOGY }
-            Icon.GREEN -> (left.firstOrNull { it.icon == Icon.GREEN } ?: left.getOrNull(1))?.region?.takeIf { screen == GameScreenKind.TECHNOLOGY }
+            Icon.RED -> left.firstOrNull { it.icon == Icon.RED }?.region?.takeIf { screen == GameScreenKind.TECHNOLOGY }
+            Icon.GREEN -> left.firstOrNull { it.icon == Icon.GREEN }?.region?.takeIf { screen == GameScreenKind.TECHNOLOGY }
         }
     }
 }
