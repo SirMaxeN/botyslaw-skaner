@@ -106,9 +106,14 @@ final class SyncClient {
         request.setValue(String(clip.height), forHTTPHeaderField: "X-Botyslaw-Height")
         request.setValue(String(clip.pitch), forHTTPHeaderField: "X-Botyslaw-Pitch")
         let (data, response) = try await URLSession.shared.upload(for: request, fromFile: file)
-        guard (response as? HTTPURLResponse)?.statusCode == 200,
+        let status = (response as? HTTPURLResponse)?.statusCode
+        guard status == 200,
               (try? JSONDecoder().decode(LogUploadResponse.self, from: data))?.status == "saved" else {
-            throw SyncError.server("Nie udało się wysłać nagrania. Spróbuj ponownie.")
+            if let status {
+                DiagnosticEvents.app.record("scan.pet_clip_upload_http_error", "http_\(status)")
+                throw SyncError.server("Serwer odrzucił nagranie (HTTP \(status)).")
+            }
+            throw SyncError.server("Serwer nie potwierdził zapisu nagrania.")
         }
     }
 

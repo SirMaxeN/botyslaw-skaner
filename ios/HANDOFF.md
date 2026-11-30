@@ -202,7 +202,12 @@ for the wallet after the hammer read. It sends the next navigation prompt
 after both balances are confirmed or their retries are exhausted. Wallet
 review crops require a detected counter instead of a reference rectangle.
 The broadcast logs ReplayKit delivery and busy-frame drops separately from the
-stored clip cadence.
+stored clip cadence. While the inventory viewport is known, the broadcast
+writes its grayscale crop before handing the source frame to screen
+recognition. A busy recognition queue no longer skips the inventory write.
+The recorder reads the crop directly from supported Core Video buffers and
+falls back to Core Image for other formats. It logs direct-frame counts and
+render timings for diagnosis on a physical device.
 
 ## Resource scan timing
 
@@ -234,7 +239,11 @@ clip remains local until upload or the start of another resource scan. Only an
 authorized tester can explicitly send it from Results to the paired server. Diagnostics report the number of stored frames and
 the largest timestamp gap per list.
 Replay the private iPad clip locally with `BOTYSLAW_IPAD_PETS_RGB` pointing to
-its 360 × 480 packed RGB24 frames at the original frame cadence. Never put
+its 360 × 480 packed RGB24 frames at the original frame cadence. Set
+`BOTYSLAW_IPAD_PETS_DEVICE_CAPTURE` to an uploaded `.bspets` clip to replay the
+saved crops and device timestamps directly. A gap that spans identical rows
+can leave several plausible counts. The regression fixture withholds the
+recorded incomplete result. Never put
 the recorded clip or converted frames in Git.
 
 ## Inventory guidance and resource review

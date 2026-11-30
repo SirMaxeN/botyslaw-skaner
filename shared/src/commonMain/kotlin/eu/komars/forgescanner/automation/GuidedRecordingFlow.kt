@@ -316,7 +316,7 @@ class GuidedRecordingFlow(private val deferInventoryCounting: Boolean = false) {
             !resolved("skill_tickets") || !resolved("skill_cost_x5") -> "Otwórz umiejętności i pokaż bilety oraz koszt x5."
             "mounts" !in accepted && "mounts" !in inventoryReview && "mounts" !in recordedInventories -> "Otwórz górę listy wierzchowców i powoli przewiń do końca."
             "pets" !in accepted && "pets" !in inventoryReview && "pets" !in recordedInventories -> "Otwórz górę listy zwierzaków lub jajek."
-            technologyFinished -> "To już wszystko. Wróć do Botysława i zakończ transmisję."
+            technologyFinished -> "To już wszystko. Stuknij to powiadomienie, żeby wrócić do Botysława, i zakończ transmisję."
             else -> "Otwórz Drzewo technologii."
         }
     }

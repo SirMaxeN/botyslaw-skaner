@@ -33,7 +33,7 @@ struct ContentView: View {
     @State private var petClipEnabled = false
     @State private var petClipUploading = false
     @State private var uploadedPetClipSession: UUID?
-    @State private var confirmPetClipUpload = false
+    @State private var petClipUploadError: String?
     @State private var interruptedInventorySession: UUID?
     @AppStorage("last-opened-resource-session") private var lastOpenedResourceSession = ""
     @State private var reviewedFields: Set<String> = []
@@ -286,26 +286,37 @@ struct ContentView: View {
                uploadedPetClipSession != session,
                let file = try? RecordingStore.inventoryClipURL(session: session, key: "pets"),
                FileManager.default.fileExists(atPath: file.path) {
-                Button(petClipUploading ? "Wysyłanie nagrania…" : "Wyślij nagranie listy zwierzaków") {
-                    confirmPetClipUpload = true
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Wysyłasz wycinek listy na prywatny serwer diagnostyczny. Nagranie zastąpi poprzednie i może zawierać powiadomienia widoczne nad listą.")
+                        .font(.caption)
+                        .foregroundStyle(ScannerAppearance.muted)
+                    if petClipUploading {
+                        ProgressView("Wysyłanie nagrania…")
+                            .tint(ScannerAppearance.accent)
+                    } else {
+                        Button("Wyślij nagranie listy zwierzaków", action: uploadPetClip)
+                            .buttonStyle(ScannerButtonStyle())
+                    }
+                    if let petClipUploadError {
+                        Text(petClipUploadError)
+                            .font(.caption)
+                            .foregroundStyle(ScannerAppearance.needsReview)
+                    }
                 }
-                .buttonStyle(ScannerButtonStyle())
-                .disabled(petClipUploading)
                 .listRowBackground(ScannerAppearance.background)
+            } else if let uploadedPetClipSession, uploadedPetClipSession == capture?.sessionID {
+                Label("Nagranie testowe zapisane na serwerze.", systemImage: "checkmark.circle")
+                    .foregroundStyle(ScannerAppearance.accent)
+                    .listRowBackground(ScannerAppearance.background)
             }
             resourceSummary
         }
         .task(id: capture?.diagnosticPetClip != nil ? capture?.sessionID : nil) {
+            petClipUploadError = nil
             petClipEnabled = false
             if capture?.diagnosticPetClip != nil {
                 petClipEnabled = await SyncClient.shared.canUploadPetClip()
             }
-        }
-        .confirmationDialog("Wysłać nagranie testowe?", isPresented: $confirmPetClipUpload, titleVisibility: .visible) {
-            Button("Wyślij", action: uploadPetClip)
-            Button("Anuluj", role: .cancel) {}
-        } message: {
-            Text("Wycinek obszaru listy zwierzaków trafi na prywatny serwer diagnostyczny i zastąpi poprzednie nagranie. Powiadomienia widoczne nad listą mogą znaleźć się w wycinku.")
         }
         .scannerListStyle()
         .onAppear { DiagnosticEvents.app.record("screen.resource_results") }
@@ -498,7 +509,9 @@ struct ContentView: View {
 
     private func uploadPetClip() {
         guard !petClipUploading, let session = capture?.sessionID, let clip = capture?.diagnosticPetClip else { return }
+        petClipUploadError = nil
         petClipUploading = true
+        DiagnosticEvents.app.record("scan.pet_clip_upload_started")
         Task { @MainActor in
             defer { petClipUploading = false }
             do {
@@ -506,10 +519,9 @@ struct ContentView: View {
                 RecordingStore.removeInventoryClip(session: session, key: "pets")
                 uploadedPetClipSession = session
                 DiagnosticEvents.app.record("scan.pet_clip_uploaded")
-                message = "Nagranie testowe zostało zapisane."
             } catch {
                 DiagnosticEvents.app.record("scan.pet_clip_upload_failed")
-                message = "Nie udało się wysłać nagrania. Możesz spróbować ponownie."
+                petClipUploadError = error.localizedDescription
             }
         }
     }

@@ -30,8 +30,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var battleReader: RecordingBattleReader?
     private var battleResult: BattleCapture?
     private var reviewCrops: [String: Data] = [:]
-    private var inventoryWriters: [String: InventoryClipWriter] = [:]
-    private var nextListCrop: TimeInterval = 0
+    private let inventoryRecorder = InventoryFrameRecorder()
     private let videoCadence = BroadcastVideoCadence()
 
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
@@ -56,9 +55,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
             DiagnosticEvents.broadcast.record("broadcast.started", mode.rawValue)
             logger.info("ReplayKit broadcast started.")
             reviewCrops.removeAll()
-            nextListCrop = 0
             videoCadence.begin()
-            inventoryWriters.removeAll()
+            inventoryRecorder.reset()
             if mode != .resources {
                 Notifier.shared.prompt("Przejdź do Forge Master i otwórz profil wybranej postaci.")
                 return
@@ -73,10 +71,15 @@ final class SampleHandler: RPBroadcastSampleHandler {
     override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with sampleBufferType: RPSampleBufferType) {
         guard sampleBufferType == .video, let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let presentationTime = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
+        let orientation = (CMGetAttachment(sampleBuffer, key: RPVideoSampleOrientationKey as CFString, attachmentModeOut: nil) as? NSNumber)?.int32Value ?? 1
+        if presentationTime.isFinite {
+            autoreleasepool {
+                inventoryRecorder.record(pixels, orientation: orientation, millis: Int64(presentationTime * 1000))
+            }
+        }
         let acquired = frameSlot.wait(timeout: .now()) == .success
         videoCadence.observe(presentationTime, acquired: acquired)
         guard acquired else { return }
-        let orientation = (CMGetAttachment(sampleBuffer, key: RPVideoSampleOrientationKey as CFString, attachmentModeOut: nil) as? NSNumber)?.int32Value ?? 1
         queue.async { [self] in
             defer { frameSlot.signal() }
             if !receivedVideo {
@@ -89,9 +92,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
             let recordingInventory = flow?.inventorySamplingRegion() != nil
             if ocrToken != nil && !recordingInventory { return }
             let analysisInterval = mode == .resources ? 0.35 : 0.7
-            nextFrame = now + (recordingInventory ? 0.015 : analysisInterval)
-            autoreleasepool { analyze(pixels, orientation: orientation, now: now,
-                                        frameMillis: Int64((presentationTime.isFinite ? presentationTime : now) * 1000)) }
+            nextFrame = now + (recordingInventory ? 0.25 : analysisInterval)
+            autoreleasepool { analyze(pixels, orientation: orientation, now: now) }
         }
     }
 
@@ -115,19 +117,18 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 apply(flow.takeInventoryResults(), flow: flow, notify: false)
             }
             ocrToken = nil
-            for (key, writer) in inventoryWriters {
-                writer.close()
-                DiagnosticEvents.broadcast.record("scan.inventory_clip_saved", "\(key):frames=\(writer.frames),largestGap=\(writer.largestGap)")
-                if writer.frames == 0 { capture.inventoryClips?.removeValue(forKey: key) }
-            }
-            inventoryWriters.removeAll()
+            capture.inventoryClips = inventoryRecorder.finish()
             capture.active = false
             capture.reviewCrops = reviewCrops
             persist()
         }
     }
 
-    private func analyze(_ pixels: CVPixelBuffer, orientation: Int32, now: TimeInterval, frameMillis: Int64) {
+    private func analyze(_ pixels: CVPixelBuffer, orientation: Int32, now: TimeInterval) {
+        if let flow, now < nextScreenCheck, flow.inventorySamplingRegion() != nil {
+            observeInventoryEnd(flow, now: now)
+            return
+        }
         let image = CIImage(cvPixelBuffer: pixels).oriented(forExifOrientation: orientation)
         let extent = image.extent
         guard extent.width > 0, extent.height >= extent.width else { return }
@@ -139,11 +140,9 @@ final class SampleHandler: RPBroadcastSampleHandler {
         let small = image.transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
             .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         let bounds = small.extent.integral
-        if let flow, now < nextScreenCheck, let region = flow.inventorySamplingRegion(),
-           sampleInventory(small, bounds: bounds, region: region, flow: flow, now: now, frameMillis: frameMillis) {
-            return
-        }
-        nextScreenCheck = now + (flow?.inventorySamplingRegion() != nil ? 0.60 : 0.25)
+        // Keep a periodic screen check so leaving the list early still advances the guide.
+        let listCountersReady = flow?.inventorySamplingRegion() != nil && flow?.hasPendingRequiredCounters() == false
+        nextScreenCheck = now + (listCountersReady ? 3.0 : 0.60)
         guard let bitmap = imageContext.createCGImage(small, from: bounds) else { return }
         let width = bitmap.width
         let height = bitmap.height
@@ -165,10 +164,17 @@ final class SampleHandler: RPBroadcastSampleHandler {
         let flow = self.flow ?? GuidedRecordingFlow(deferInventoryCounting: true)
         self.flow = flow
         let proposals = flow.regions(width: Int32(width), height: Int32(height), pixels: argb, nowMillis: Int64(now * 1000))
-        if let region = flow.inventorySamplingRegion() {
-            _ = sampleInventory(small, bounds: bounds, region: region, flow: flow, now: now, frameMillis: frameMillis)
+        if let region = flow.inventorySamplingRegion(), let clip = flow.inventoryClip(),
+           let session = capture.sessionID {
+            let metadata = InventoryClip(width: Int(clip.width), height: Int(clip.height), pitch: clip.pitch)
+            inventoryRecorder.activate(session: session, key: clip.key, clip: metadata,
+                                       region: normalizedRegion(region, width: width, height: height))
+            videoCadence.track(key: clip.key)
+            observeInventoryEnd(flow, now: now)
+        } else {
+            inventoryRecorder.pause()
+            videoCadence.track(key: nil)
         }
-        videoCadence.track(key: flow.inventorySamplingRegion() != nil ? flow.inventoryClip()?.key : nil)
         logInventoryDiagnostics(flow)
         let inventories = flow.takeInventoryResults()
         if currentScreen != flow.gameScreenName {
@@ -201,7 +207,6 @@ final class SampleHandler: RPBroadcastSampleHandler {
             let isList = review.key == "mounts" || review.key == "pets"
             if isList {
                 guard reviewCrops[review.key] == nil ||
-                    (capture.values[review.key] == nil && now >= nextListCrop) ||
                     (listJustRecorded && inventoryStatus?.hasPrefix(review.key + ":") == true) ||
                     inventories.contains(where: { $0.key == review.key })
                 else { continue }
@@ -213,7 +218,6 @@ final class SampleHandler: RPBroadcastSampleHandler {
             if let crop = counterImage(from: image, region: region, enlarge: false),
                let data = Self.reviewCrop(from: crop) {
                 reviewCrops[review.key] = data
-                if isList { nextListCrop = now + 2 }
             }
         }
         apply(inventories, flow: flow)
@@ -288,47 +292,11 @@ final class SampleHandler: RPBroadcastSampleHandler {
         }
     }
 
-    private func sampleInventory(_ image: CIImage, bounds: CGRect, region: PixelRegion,
-                                 flow: GuidedRecordingFlow, now: TimeInterval, frameMillis: Int64) -> Bool {
-        let width = Int(region.right - region.left)
-        let height = Int(region.bottom - region.top)
-        guard width > 0, height > 0, width <= Int(bounds.width), height <= Int(bounds.height) else { return false }
-        let rect = CGRect(x: bounds.minX + CGFloat(region.left), y: bounds.maxY - CGFloat(region.bottom),
-                          width: CGFloat(width), height: CGFloat(height))
-        guard bounds.contains(rect), let bitmap = imageContext.createCGImage(image, from: rect) else { return false }
-        var grayscale = Data(count: width * height)
-        let rendered = grayscale.withUnsafeMutableBytes { buffer -> Bool in
-            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
-                                          bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
-                                          bitmapInfo: CGImageAlphaInfo.none.rawValue)
-            else { return false }
-            context.draw(bitmap, in: CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
-            return true
-        }
-        guard rendered else { return false }
-        if let clip = flow.inventoryClip(), let id = capture.sessionID {
-            if inventoryWriters[clip.key] == nil, capture.inventoryClips?[clip.key] == nil {
-                do {
-                    let metadata = InventoryClip(width: width, height: height, pitch: clip.pitch)
-                    inventoryWriters[clip.key] = try InventoryClipWriter(session: id, key: clip.key, clip: metadata)
-                    var clips = capture.inventoryClips ?? [:]
-                    clips[clip.key] = metadata
-                    capture.inventoryClips = clips
-                } catch {
-                    DiagnosticEvents.broadcast.record("scan.inventory_clip_open_failed", clip.key)
-                }
-            }
-            inventoryWriters[clip.key]?.append(grayscale, millis: frameMillis)
-        }
+    private func observeInventoryEnd(_ flow: GuidedRecordingFlow, now: TimeInterval) {
         let millis = Int64(now * 1000)
-        if flow.needsInventoryEndCheck(nowMillis: millis) {
-            let pixels = KotlinByteArray(size: Int32(grayscale.count))
-            for (index, intensity) in grayscale.enumerated() {
-                pixels.set(index: Int32(index), value: Int8(bitPattern: intensity))
-            }
-            flow.offerInventoryPixels(pixels: pixels, nowMillis: millis)
-        }
-        return true
+        guard flow.needsInventoryEndCheck(nowMillis: millis),
+              let grayscale = inventoryRecorder.latestFrame() else { return }
+        InventoryCropBridge.shared.observeEnd(flow: flow, data: grayscale, nowMillis: millis)
     }
 
     private func logInventoryDiagnostics(_ flow: GuidedRecordingFlow) {

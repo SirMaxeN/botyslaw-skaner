@@ -195,6 +195,7 @@ class GuidedRecordingFlowTest {
         val vialText = mapOf("red_vials" to "35.6k", "green_vials" to "2.61k")
         assertTrue(flow.observe(vialText).isEmpty())
         assertEquals(2, flow.observe(vialText).size)
+        assertTrue(flow.instruction().contains("Stuknij to powiadomienie"))
         assertTrue(flow.instruction().contains("zakończ transmisję"))
     }
 
@@ -330,6 +331,37 @@ class GuidedRecordingFlowTest {
         assertEquals(RecordingValue("mounts", 0, false), replay.finish())
     }
 
+    @Test fun replaysTheUploadedIPadPetClipWithItsSourceTimestamps() {
+        val path = System.getenv("BOTYSLAW_IPAD_PETS_DEVICE_CAPTURE") ?: return
+        File(path).inputStream().buffered().use { stream ->
+            val header = buildString {
+                while (true) {
+                    val byte = stream.read()
+                    check(byte >= 0 && length < 1024)
+                    if (byte == 10) break
+                    append(byte.toChar())
+                }
+            }
+            fun number(key: String): String =
+                requireNotNull(Regex(""""$key"\s*:\s*([0-9.]+)""").find(header)).groupValues[1]
+            val width = number("width").toInt()
+            val height = number("height").toInt()
+            val replay = RecordingInventoryReplay(RecordingInventoryClip("pets", width, height, number("pitch").toDouble()))
+            val clock = java.nio.ByteBuffer.allocate(Long.SIZE_BYTES).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            repeat(number("frames").toInt()) {
+                check(stream.readNBytes(clock.array(), 0, Long.SIZE_BYTES) == Long.SIZE_BYTES)
+                val pixels = stream.readNBytes(width * height)
+                check(pixels.size == width * height)
+                replay.offer(pixels, clock.getLong(0))
+            }
+            assertEquals(-1, stream.read())
+            val result = replay.finish()
+            println("Uploaded clip: reading=$result; suggestion=${replay.suggestion}; ${replay.diagnostic}")
+            assertEquals(null, result)
+            assertEquals(null, replay.suggestion)
+        }
+    }
+
     @Test fun sparsePetClipDoesNotPublishALargeUndercount() {
         val file = System.getenv("BOTYSLAW_IPAD_PETS_RGB")?.let(::File) ?: return
         val reading = replayRecordedPetList(file, speed = 1.0, sampleStep = 3.8, missingFrames = 900..923)
@@ -348,6 +380,7 @@ class GuidedRecordingFlowTest {
         var frame = 0
         var nextFrame = 0.0
         var nextScreenCheck = 0L
+        var nextEndCheck = 0L
         var metadata: RecordingInventoryClip? = null
         val records = mutableListOf<Pair<Long, ByteArray>>()
         var savedBeforeControlCenter = false
@@ -367,7 +400,7 @@ class GuidedRecordingFlowTest {
                         pixels[i] = (red shl 16) or (green shl 8) or blue
                     }
                     flow.regions(width, height, pixels, time)
-                    nextScreenCheck = time + 250
+                    nextScreenCheck = time + 3000
                 }
                 val region = flow.inventorySamplingRegion()
                 val clip = flow.inventoryClip()
@@ -381,7 +414,10 @@ class GuidedRecordingFlowTest {
                     }
                     metadata = metadata ?: clip
                     records.add(time to gray)
-                    flow.offerInventoryPixels(gray, time)
+                    if (time >= nextEndCheck) {
+                        flow.offerInventoryPixels(gray, time)
+                        nextEndCheck = time + 250
+                    }
                 }
                 if (index < 170 && flow.inventoryStatus == "pets:clip_recorded") savedBeforeControlCenter = true
                 assertTrue(flow.takeInventoryResults().isEmpty())
