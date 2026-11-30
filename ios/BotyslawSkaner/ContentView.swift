@@ -48,6 +48,7 @@ struct ContentView: View {
     @State private var supportersPresentation: SupportersPresentation?
     @State private var discordCommandCopied = false
     @State private var showedSupportersIntro = false
+    @State private var loadingSupporters = false
     @State private var recordedLaunch = false
 
     private struct SupportersPresentation: Identifiable {
@@ -121,8 +122,10 @@ struct ContentView: View {
                 recordedLaunch = true
                 DiagnosticEvents.app.record("app.launch", pairedName == nil ? "unpaired" : "paired")
             }
-            showSupportersIntro()
-            await refreshSupporters()
+            if !ProcessInfo.processInfo.arguments.contains("--store-screenshot"), !showedSupportersIntro {
+                await refreshSupporters()
+                if !Task.isCancelled { showSupportersIntro() }
+            }
         }
         .fullScreenCover(item: $supportersPresentation) { presentation in
             SupportersScreen(supporters: supporters, timeout: presentation.timeout) {
@@ -164,9 +167,15 @@ struct ContentView: View {
             if !supporters.names.isEmpty {
                 Button("Wspierający") {
                     DiagnosticEvents.app.record("tap.open_supporters")
-                    supportersPresentation = SupportersPresentation(timeout: nil)
+                    Task {
+                        await refreshSupporters()
+                        if supportersPresentation == nil {
+                            supportersPresentation = SupportersPresentation(timeout: nil)
+                        }
+                    }
                 }
                     .buttonStyle(ScannerButtonStyle())
+                    .disabled(loadingSupporters)
             }
             SupportFooter()
         }
@@ -389,6 +398,8 @@ struct ContentView: View {
     }
 
     private func refreshSupporters() async {
+        loadingSupporters = true
+        defer { loadingSupporters = false }
         if let fresh = await SyncClient.shared.supporters() {
             supporters = fresh
             RecordingStore.defaults?.set(try? JSONEncoder().encode(fresh), forKey: "supporters-list")
@@ -396,9 +407,7 @@ struct ContentView: View {
     }
 
     private func showSupportersIntro() {
-        guard !showedSupportersIntro, supportersPresentation == nil,
-              !ProcessInfo.processInfo.arguments.contains("--store-screenshot"),
-              !supporters.names.isEmpty else { return }
+        guard !showedSupportersIntro, supportersPresentation == nil, !supporters.names.isEmpty else { return }
         showedSupportersIntro = true
         let defaults = UserDefaults.standard
         let key = "supporters-intro"
