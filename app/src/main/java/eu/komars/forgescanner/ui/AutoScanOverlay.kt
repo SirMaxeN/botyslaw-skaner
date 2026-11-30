@@ -471,7 +471,14 @@ class AutoScanOverlay(private val context: Context, private val calibrations: Ca
                         "failure" to analysis.failureReason, "rowPx" to calibration.rowHeightPx, "columns" to calibration.columns,
                         "region" to calibration.region.toShortString())
                 }) { result ->
-                    if (token == generation && running) { driver = null; touchShield.releaseScrollCorridor(); protectedRegion = null; result.fold({ finish(Result.success(it)) }, { showManualReading(step, target, token, ::finish) }) }
+                    if (token != generation || !running) return@start
+                    driver = null
+                    touchShield.releaseScrollCorridor()
+                    protectedRegion = null
+                    result.fold(
+                        onSuccess = { finish(Result.success(it)) },
+                        onFailure = { showManualReading(step, target, token, ::finish, reason = it.message) }
+                    )
                 }
             } else readCounter(step, target, calibration, bitmap, token, ::finish)
         }
@@ -689,7 +696,8 @@ class AutoScanOverlay(private val context: Context, private val calibrations: Ca
     }
 
     private fun showManualReading(step: AutoScanStep, target: ScanTarget, token: Int,
-                                  complete: (Result<AutoReading?>) -> Unit, abbreviatedLabel: Boolean = false, avoid: Rect? = null) {
+                                  complete: (Result<AutoReading?>) -> Unit, abbreviatedLabel: Boolean = false,
+                                  avoid: Rect? = null, reason: String? = null) {
         val input = android.widget.EditText(context).apply {
             hint = if (target.field.isCost) "Koszt przyzwania" else "Wartość, również 0"
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
@@ -699,6 +707,7 @@ class AutoScanOverlay(private val context: Context, private val calibrations: Ca
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(8), dp(16), dp(8))
             addView(text(step.title, 16f, bold = true))
+            if (!reason.isNullOrBlank()) addView(text(reason, 14f))
             if (target.isInventory) addView(text("Wpisz liczbę bez ${target.baseCount} bazowych pozycji.", 14f))
             addView(input)
         }

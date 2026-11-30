@@ -11,6 +11,10 @@ object AutoInventoryResultPolicy {
         check(analysis.count in target.baseCount.toLong()..ScanSession.MAX_VALUE) {
             "Odczyt listy jest nieprawidłowy. Sprawdź obszar i odstęp rzędów."
         }
+        check(!analysis.lowConfidence || analysis.fingerRowCorrection < 8 ||
+            analysis.count <= analysis.imageOnlyCount * 1.5) {
+            "Skan nie potwierdził liczby pozycji. Lista mogła przestać się przesuwać. Wpisz wynik ręcznie lub ponów odczyt od góry."
+        }
         val approximate = analysis.approximate || analysis.uncertainFrames > 0 ||
             analysis.lowConfidence || analysis.inferredRows > 0
         return AutoReading(analysis.count - target.baseCount, approximate,

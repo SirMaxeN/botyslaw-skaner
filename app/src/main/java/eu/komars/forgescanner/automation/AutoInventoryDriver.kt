@@ -7,6 +7,7 @@ import android.os.Looper
 import android.os.SystemClock
 import eu.komars.forgescanner.capture.CaptureConnection
 import eu.komars.forgescanner.capture.CaptureState
+import eu.komars.forgescanner.model.FingerOdometer
 import eu.komars.forgescanner.model.GrayScrollFrame
 import eu.komars.forgescanner.model.InventoryEndDetector
 import eu.komars.forgescanner.model.InventoryRowAccumulator
@@ -238,7 +239,7 @@ class AutoInventoryDriver {
             }
             val old = previous
             previous = frame
-            val changed = old?.let { AutoInventoryScrollPolicy.viewportChanged(it, frame) }
+            val changed = old?.let { AutoInventoryScrollPolicy.viewportChanged(it, frame, sampledRow) }
             // This value paces gestures and detects a blocked bottom only. It is
             // never converted to rows or added to the inventory count.
             val movement = changed?.let { if (it) config.rowHeightPx * .45 else 0.0 }
@@ -490,7 +491,7 @@ class AutoInventoryDriver {
 
 /** Scanning always moves the finger UP, exposing later rows below; reverse seeking is not implicit. */
 internal object AutoInventoryScrollPolicy {
-    fun viewportChanged(previous: GrayScrollFrame, current: GrayScrollFrame): Boolean {
+    fun viewportChanged(previous: GrayScrollFrame, current: GrayScrollFrame, rowHeight: Int): Boolean {
         require(previous.width == current.width && previous.height == current.height)
         var difference = 0L
         var samples = 0
@@ -503,7 +504,13 @@ internal object AutoInventoryScrollPolicy {
                 samples++
             }
         }
-        return samples > 0 && difference.toDouble() / samples > 1.5
+        if (samples == 0 || difference.toDouble() / samples <= 1.5) return false
+        // Highlights can animate at the bottom without moving a single row. A
+        // stable grid triggers short probes that cannot skip an identical row.
+        val from = FingerOdometer.gridPhase(previous, rowHeight) ?: return true
+        val to = FingerOdometer.gridPhase(current, rowHeight) ?: return true
+        val phaseChange = abs(to - from)
+        return minOf(phaseChange, rowHeight - phaseChange) > rowHeight * .10
     }
 
     fun upwardDestination(fromY: Float, distance: Float): Float {

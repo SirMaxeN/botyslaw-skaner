@@ -16,6 +16,8 @@ import android.view.View
 import android.view.WindowInsets
 import android.widget.*
 import eu.komars.forgescanner.automation.GestureConnection
+import eu.komars.forgescanner.sync.SupportersClient
+import eu.komars.forgescanner.ui.SupportersIntro
 import eu.komars.forgescanner.ui.ScannerAppearance as S
 
 /** Original scanner appearance, with setup completed before choosing a scanner. */
@@ -30,16 +32,19 @@ class HomeActivity : Activity() {
         super.onCreate(state); home()
         // Thank-you intro once per app start (not after rotation or when returning from another screen).
         if (state == null && intent.getBooleanExtra(EXTRA_INTRO, false)) {
-            val supporters = eu.komars.forgescanner.sync.SupportersClient(this) { app.demo }
-            val list = supporters.cached()
-            val key = supporters.introKey(BuildConfig.VERSION_CODE, list)
-            eu.komars.forgescanner.ui.SupportersIntro.show(this, list, full = supporters.needsFullIntro(key)) { supporters.markIntroSeen(key) }
-            supporters.refresh()
+            val supporters = SupportersClient(this) { app.demo }
+            supporters.refresh { list ->
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    val key = supporters.introKey(BuildConfig.VERSION_CODE, list)
+                    SupportersIntro.show(this, list, full = supporters.needsFullIntro(key)) { supporters.markIntroSeen(key) }
+                }
+            }
         }
     }
     @Deprecated("Activity back handling")
     override fun onBackPressed() {
-        if (!eu.komars.forgescanner.ui.SupportersIntro.dismissIfShowing(this)) @Suppress("DEPRECATION") super.onBackPressed()
+        if (!SupportersIntro.dismissIfShowing(this)) @Suppress("DEPRECATION") super.onBackPressed()
     }
     override fun onResume() { super.onResume(); home(); handler.postDelayed(refresh, 400); app.logs.flush() }
     override fun onPause() { handler.removeCallbacks(refresh); super.onPause() }
