@@ -90,7 +90,11 @@ final class InventoryFrameRecorder {
             DiagnosticEvents.broadcast.record("scan.inventory_clip_saved",
                 "\(key):frames=\(track.writer.frames),largestGap=\(track.writer.largestGap)," +
                 "renderMaxMs=\(track.maxRenderMillis),slowRenders=\(track.slowRenders),failedRenders=\(track.failedRenders),directFrames=\(track.directFrames)")
-            if track.writer.frames > 0 { complete[key] = track.clip }
+            if track.writer.frames > 0 {
+                var clip = track.clip
+                clip.incomplete = track.writer.incomplete
+                complete[key] = clip
+            }
         }
         tracks.removeAll()
         activeKey = nil

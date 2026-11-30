@@ -5,10 +5,12 @@ struct InventoryClip: Codable {
     let width: Int
     let height: Int
     let pitch: Double
+    var incomplete: Bool? = nil
 
     var pixelCount: Int { width * height }
 
     func replay(session: UUID, key: String) throws -> (reading: RecordingValue?, suggestion: Int64?) {
+        if incomplete == true { return (nil, nil) }
         guard (1...360).contains(width), (1...640).contains(height), pitch.isFinite,
               (1...640).contains(pitch) else { throw CocoaError(.fileReadCorruptFile) }
         let file = try FileHandle(forReadingFrom: RecordingStore.inventoryClipURL(session: session, key: key))
@@ -37,7 +39,8 @@ final class InventoryClipWriter {
     private let file: FileHandle
     private let key: String
     private let pixelCount: Int
-    private let maxBytes = 160 * 1024 * 1024
+    private let maxBytes = 768 * 1024 * 1024
+    private(set) var incomplete = false
     private var lastMillis: Int64?
     private var closed = false
     private(set) var frames = 0
@@ -55,6 +58,7 @@ final class InventoryClipWriter {
         guard !closed, pixels.count == pixelCount, lastMillis.map({ millis > $0 }) ?? true else { return }
         let recordSize = MemoryLayout<Int64>.size + pixelCount
         guard frames < maxBytes / recordSize else {
+            incomplete = true
             DiagnosticEvents.broadcast.record("scan.inventory_clip_limit", key)
             close()
             return
@@ -68,6 +72,7 @@ final class InventoryClipWriter {
             lastMillis = millis
             frames += 1
         } catch {
+            incomplete = true
             DiagnosticEvents.broadcast.record("scan.inventory_clip_write_failed", key)
             close()
         }

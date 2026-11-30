@@ -81,7 +81,11 @@ class GameUiGeometryDetector(private val width: Int, private val height: Int, pr
             2 -> GameScreenKind.TECHNOLOGY
             else -> GameScreenKind.UNKNOWN
         }
-        return if (close == null && potion != null && homeForgeButtons().isNotEmpty() &&
+        // A notification badge can cover the research icon on iOS. The forge,
+        // hammer counter and equipment card together identify the home layout.
+        val hasHomeNavigation = potion != null ||
+            (allowTabletAspect && !compactTabletLayout && mountCard != null && hammer != null)
+        return if (close == null && hasHomeNavigation && homeForgeButtons().isNotEmpty() &&
             !CloseButtonPixelDetector().hasGameplayClose(width,height,pixels))
             GameScreenKind.HOME else GameScreenKind.UNKNOWN
     }
@@ -350,6 +354,7 @@ class GameUiGeometryDetector(private val width: Int, private val height: Int, pr
             if (compactTabletLayout) {
                 return@mapNotNull clamp(PixelRegion(button.box.left, button.box.top, button.box.right, button.box.bottom))
             }
+            if (allowTabletAspect) return@mapNotNull clamp(digits)
             val inset = max(2, (button.box.width * .04).toInt())
             val top = max((button.box.top + button.box.height * .30).toInt(),
                 min(rowTop, icon.box.top) - max(4, (button.box.height * .15).toInt()))

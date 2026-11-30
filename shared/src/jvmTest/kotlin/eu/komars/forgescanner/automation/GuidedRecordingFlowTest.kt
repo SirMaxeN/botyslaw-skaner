@@ -348,7 +348,34 @@ class GuidedRecordingFlowTest {
         }
     }
 
-    private fun replayUploadedClip(path: String, stride: Int = 1, phase: Int = 0): RecordingInventoryReplay =
+    @Test fun replaysEnglishPhoneScreensAndBothLongLists() {
+        val fixtures = System.getenv("BOTYSLAW_ENGLISH_PHONE_FIXTURES")?.let(::File) ?: return
+        val screens = mapOf(
+            "t0017.png" to ("home" to setOf("hammers", "coins", "gems")),
+            "t0019.png" to ("mounts" to setOf("mount_keys", "mount_cost")),
+            "t0150.png" to ("home" to setOf("hammers", "coins", "gems")),
+            "t0153.png" to ("skills" to setOf("skill_tickets", "skill_cost_x5")),
+            "t0161.png" to ("pets" to setOf("shells")),
+            "t0234.png" to ("technology" to setOf("red_vials", "green_vials")),
+        )
+        for ((file, expected) in screens) {
+            val (width, height, pixels) = loadTabletScreenshot(File(fixtures, file).path)
+            val flow = GuidedRecordingFlow(deferInventoryCounting = true)
+            val counters = flow.regions(width, height, pixels, 1_000)
+            assertEquals(expected.first, flow.gameScreenName, file)
+            assertEquals(expected.second, counters.map { it.key }.toSet(), file)
+        }
+
+        for ((key, expectedReplayValue) in mapOf("mounts" to 1068L, "pets" to 692L)) {
+            val replay = replayUploadedClip(File(fixtures, "$key.clip").path, key = key)
+            val reading = requireNotNull(replay.finish())
+            // Locks the existing result for this fixture. Independent inventory totals are unavailable.
+            assertEquals(expectedReplayValue, reading.value, key)
+            assertTrue(replay.diagnostic.orEmpty().contains("end=true"))
+        }
+    }
+
+    private fun replayUploadedClip(path: String, stride: Int = 1, phase: Int = 0, key: String = "pets"): RecordingInventoryReplay =
         File(path).inputStream().buffered().use { stream ->
             val header = buildString {
                 while (true) {
@@ -362,15 +389,18 @@ class GuidedRecordingFlowTest {
                 requireNotNull(Regex(""""$key"\s*:\s*([0-9.]+)""").find(header)).groupValues[1]
             val width = number("width").toInt()
             val height = number("height").toInt()
-            val replay = RecordingInventoryReplay(RecordingInventoryClip("pets", width, height, number("pitch").toDouble()))
+            val replay = RecordingInventoryReplay(RecordingInventoryClip(key, width, height, number("pitch").toDouble()))
             val clock = java.nio.ByteBuffer.allocate(Long.SIZE_BYTES).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-            repeat(number("frames").toInt()) { index ->
-                check(stream.readNBytes(clock.array(), 0, Long.SIZE_BYTES) == Long.SIZE_BYTES)
+            var index = 0
+            while (true) {
+                val timestampBytes = stream.readNBytes(clock.array(), 0, Long.SIZE_BYTES)
+                if (timestampBytes == 0) break
+                check(timestampBytes == Long.SIZE_BYTES)
                 val pixels = stream.readNBytes(width * height)
                 check(pixels.size == width * height)
-                if (index % stride == phase) replay.offer(pixels, clock.getLong(0))
+                if (index++ % stride == phase) replay.offer(pixels, clock.getLong(0))
             }
-            assertEquals(-1, stream.read())
+            if (header.contains("\"frames\"")) assertEquals(number("frames").toInt(), index)
             replay
         }
 

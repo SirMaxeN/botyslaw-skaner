@@ -68,18 +68,25 @@ internal class DenseInventoryMotion(initialPitch: Double, private val replay: Bo
         }
         if (hasLongTravel && first != null) {
             val bottom = lastOccupiedBottom(frame) ?: return
-            val lastRow = ((offset + bottom - first) / pitch).roundToInt()
             val occupied = trailingCells(frame, bottom)
             if (occupied in 1..4 && frame.height - bottom >= 3) {
-                tail = lastRow * 5L + occupied
-                if (lastPhase != null) {
-                    val phaseRow = ((phaseTravel + bottom - first) / pitch).roundToInt()
-                    phaseTail = phaseRow * 5L + occupied
-                }
-                val bridgedLastRow = ((offset + bridgedOffset + bottom - first) / pitch).roundToInt()
-                bridgedTail = bridgedLastRow * 5L + occupied
+                updateTail(first, bottom, occupied)
             }
         }
+    }
+
+    fun confirmEnd(frame: GrayScrollFrame) {
+        val first = firstRowBottom ?: return
+        val bottom = lastOccupiedBottom(frame) ?: return
+        val occupied = trailingCells(frame, bottom)
+        if (occupied > 0) updateTail(first, bottom, occupied)
+    }
+
+    private fun updateTail(first: Int, bottom: Int, occupied: Int) {
+        fun countAt(travel: Double): Long = ((travel + bottom - first) / pitch).roundToInt() * 5L + occupied
+        tail = countAt(offset)
+        bridgedTail = countAt(offset + bridgedOffset)
+        if (lastPhase != null) phaseTail = countAt(phaseTravel)
     }
 
     private fun trackGridPhase(frame: GrayScrollFrame, inputGap: Long) {

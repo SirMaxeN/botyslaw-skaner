@@ -12,7 +12,7 @@ internal class RecordingInventory(
 ) {
     private val session = ScrollAnalysisSession(5, rowHeight, allowEstimation = true)
     private val end = InventoryEndDetector()
-    private val dense = if (kind == GameScreenKind.PETS) DenseInventoryMotion(pitch, replayFullSequence) else null
+    private val dense = if (kind == GameScreenKind.PETS || (kind == GameScreenKind.MOUNTS && replayFullSequence)) DenseInventoryMotion(pitch, replayFullSequence) else null
     private val matcher = ScrollSequenceAnalyzer()
     private var settledReference: GrayScrollFrame? = null
     private var firstFrame: GrayScrollFrame? = null
@@ -47,6 +47,7 @@ internal class RecordingInventory(
     fun needsEndCheck(nowMillis: Long): Boolean = nowMillis >= nextEndCheckMillis
 
     fun offerCrop(pixels: ByteArray, nowMillis: Long) {
+        if (replayFullSequence && endVisible) return
         val frame = GrayScrollFrame(region.width, region.height, pixels, timestampNanos = nowMillis * 1_000_000)
         if (countFrames) {
             if (firstFrame == null) firstFrame = frame
@@ -58,6 +59,7 @@ internal class RecordingInventory(
         nextEndCheckMillis = nowMillis + 100
         val endStatus = end.observe(frame, rowHeight, nowMillis)
         endVisible = endStatus == InventoryEndDetector.Status.VISIBLE_END
+        if (replayFullSequence && endVisible) dense?.confirmEnd(frame)
         if (!countFrames) return
         val reference = settledReference
         if (reference == null || !matcher.repeatedCapture(reference, frame)) {
@@ -71,7 +73,7 @@ internal class RecordingInventory(
         dense?.candidate()?.takeIf { endVisible }?.minus(baseCount)?.takeIf { it >= 0 }
 
     fun finish(): RecordingValue? {
-        dense?.estimate(endVisible)?.let { count ->
+        dense?.estimate(endVisible)?.takeIf { kind != GameScreenKind.MOUNTS || endVisible }?.let { count ->
             diagnostic = "$key:${dense.diagnostic},end=$endVisible"
             return RecordingValue(key, count - baseCount, true)
         }
