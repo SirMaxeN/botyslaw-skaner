@@ -15,6 +15,15 @@ class AutoInventoryResultPolicyTest {
         assertTrue(reading.source!!.contains("372"))
     }
 
+    @Test fun stationaryTailCannotPublishAnInflatedAutomaticEggCount() {
+        val recording = ScrollAnalysis(820, 1685, 1, "Negative image offset", approximate = true,
+            lowConfidence = true, imageOnlyCount = 50L, fingerRowCorrection = 154)
+        val error = assertThrows(IllegalStateException::class.java) {
+            AutoInventoryResultPolicy.reading(ScanTarget.PETS, recording)
+        }
+        assertTrue(error.message.orEmpty().contains("Wpisz wynik ręcznie"))
+    }
+
     @Test fun uncertaintyCannotBecomeAnUnmarkedVerifiedNumber() {
         val recording = ScrollAnalysis(31, 300, 1, "Prześledzono listę")
         val reading = AutoInventoryResultPolicy.reading(ScanTarget.MOUNTS, recording)

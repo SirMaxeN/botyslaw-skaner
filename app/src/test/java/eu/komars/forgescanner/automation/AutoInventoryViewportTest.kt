@@ -12,6 +12,20 @@ class AutoInventoryViewportTest {
         catch (_: IllegalArgumentException) { }
     }
 
+    @Test fun animatedEggsAtTheSameGridPhaseDoNotCountAsTravel() {
+        val frame = viewport(rows = 5, itemsInFinalRow = 5)
+        val rowHeight = 24
+        val faded = GrayScrollFrame(frame.width, frame.height, ByteArray(frame.width * frame.height) { index ->
+            val pixel = frame.pixel(index % frame.width, index / frame.width)
+            if (pixel == 255) 255.toByte() else (pixel + 25).toByte()
+        })
+        val scrolled = GrayScrollFrame(frame.width, frame.height, ByteArray(frame.width * frame.height) { index ->
+            faded.pixel(index % frame.width, (index / frame.width + 13) % frame.height).toByte()
+        })
+        assertFalse(AutoInventoryScrollPolicy.viewportChanged(frame, faded, rowHeight))
+        assertTrue(AutoInventoryScrollPolicy.viewportChanged(frame, scrolled, rowHeight))
+    }
+
     @Test fun oneMountWithModalSideBordersAndWhiteFooterCompletesWithoutASwipe() {
         val detector = ShortViewportInventoryDetector()
         val frame = viewport(rows = 1, itemsInFinalRow = 1, sideBorder = true)

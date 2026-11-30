@@ -6,8 +6,7 @@ import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
 /**
- * Thank-you list for the start screen. Shown at once from the last downloaded copy (or the built-in list on the
- * first start); a fresh copy is fetched in the background for the next start, so the intro never waits for the network.
+ * Fetches the current thank-you list before the intro. The last downloaded or built-in list is the offline fallback.
  * The list lives on the bot server (config/supporters.json), so it can change without an app update.
  */
 class SupportersClient(context: Context, private val demoMode: () -> Boolean = { false }) {
@@ -23,16 +22,17 @@ class SupportersClient(context: Context, private val demoMode: () -> Boolean = {
 
     fun cached(): Supporters = settings.getString("json", null)?.let { runCatching { parse(it) }.getOrNull() } ?: DEFAULT
 
-    /** Downloads the current list on a background thread and keeps it for the next start. */
-    fun refresh() {
-        if (demoMode()) return
+    /** Delivers the current list or offline fallback to the caller. Network work stays off the UI thread. */
+    fun refresh(onReady: (Supporters) -> Unit) {
+        if (demoMode()) { onReady(cached()); return }
         Thread {
-            runCatching {
+            val fresh = runCatching {
                 val connection = URL(URL_LIST).openConnection() as HttpsURLConnection
                 try {
                     connection.instanceFollowRedirects = false
-                    connection.connectTimeout = 6000; connection.readTimeout = 6000
-                    if (connection.responseCode != 200) return@runCatching
+                    connection.useCaches = false
+                    connection.connectTimeout = 2500; connection.readTimeout = 2500
+                    if (connection.responseCode != 200) return@runCatching null
                     val bytes = connection.inputStream.use { input ->
                         val out = java.io.ByteArrayOutputStream(); val buffer = ByteArray(4096)
                         while (true) {
@@ -41,10 +41,12 @@ class SupportersClient(context: Context, private val demoMode: () -> Boolean = {
                         }
                         out.toString("UTF-8")
                     }
-                    parse(bytes)
+                    val list = parse(bytes)
                     settings.edit().putString("json", bytes).apply()
+                    list
                 } finally { connection.disconnect() }
-            }
+            }.getOrNull()
+            onReady(fresh ?: cached())
         }.apply { isDaemon = true; name = "supporters" }.start()
     }
 

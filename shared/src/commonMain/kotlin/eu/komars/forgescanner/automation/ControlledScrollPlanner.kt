@@ -105,7 +105,9 @@ class ControlledScrollPlanner(
         // Keep two long physical strokes on shorter viewports too, with a visible
         // fractional-row phase for the blocked-bottom check.
         if (abs(normalRows - round(normalRows)) < .15) normalRows = round(normalRows) - .17
-        val rows = if (blockedGestures > 0) min(1.15, normalRows) else normalRows
+        // A sub-row probe disambiguates a stationary end from repeated rows
+        // that happened to return to the same phase after a long pass.
+        val rows = if (blockedGestures > 0) min(.70, normalRows) else normalRows
         val minimumDuration = if (blockedGestures > 0) 250L else 400L
         val duration = maxOf(minimumDuration, ceil(rows * interval / (ROWS_PER_FRAME * 1_000_000.0)).toLong())
         if (duration > MAXIMUM_PASS_MILLIS) return Decision(Kind.FAILED,

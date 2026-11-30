@@ -29,7 +29,7 @@ class ControlledScrollPlannerTest {
         assertEquals(715.0, first.distancePx, .001)
         val tail = planner.next(timestamp + 200_000_000, 0.0, completedGestureId = 1)
         assertEquals(ControlledScrollPlanner.Kind.DRAG, tail.kind)
-        assertEquals(115.0, tail.distancePx, .001)
+        assertEquals(70.0, tail.distancePx, .001)
         assertTrue(tail.durationMillis < first.durationMillis)
         assertEquals(ControlledScrollPlanner.Kind.DRAG, planner.next(timestamp + 400_000_000, 0.0, completedGestureId = 2).kind)
         assertEquals(ControlledScrollPlanner.Kind.CHECK_END, planner.next(timestamp + 600_000_000, 0.0, completedGestureId = 3).kind)
