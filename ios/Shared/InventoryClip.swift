@@ -10,7 +10,6 @@ struct InventoryClip: Codable {
     var pixelCount: Int { width * height }
 
     func replay(session: UUID, key: String) throws -> (reading: RecordingValue?, suggestion: Int64?) {
-        if incomplete == true { return (nil, nil) }
         guard (1...360).contains(width), (1...640).contains(height), pitch.isFinite,
               (1...640).contains(pitch) else { throw CocoaError(.fileReadCorruptFile) }
         let file = try FileHandle(forReadingFrom: RecordingStore.inventoryClipURL(session: session, key: key))
@@ -31,7 +30,9 @@ struct InventoryClip: Codable {
         }
         let result = reader.finish()
         DiagnosticEvents.app.record("scan.inventory_replayed", reader.diagnostic ?? key)
-        return (result, reader.suggestion?.int64Value)
+        let suggestion = reader.suggestion?.int64Value
+        if incomplete == true { return (nil, result?.value ?? suggestion) }
+        return (result, suggestion)
     }
 }
 

@@ -335,7 +335,7 @@ class GuidedRecordingFlowTest {
         val path = System.getenv("BOTYSLAW_IPAD_PETS_DEVICE_CAPTURE") ?: return
         val replay = replayUploadedClip(path)
         assertEquals(null, replay.finish())
-        assertEquals(null, replay.suggestion)
+        assertTrue(requireNotNull(replay.suggestion) > 0)
     }
 
     @Test fun countsTheSamePetListWithDenseAndThinnedCapture() {
@@ -372,10 +372,12 @@ class GuidedRecordingFlowTest {
             // Locks the existing result for this fixture. Independent inventory totals are unavailable.
             assertEquals(expectedReplayValue, reading.value, key)
             assertTrue(replay.diagnostic.orEmpty().contains("end=true"))
+            val fastReplay = replayUploadedClip(File(fixtures, "$key.clip").path, stride = 2, key = key, speed = 2)
+            assertEquals(expectedReplayValue, fastReplay.finish()?.value, "$key at double scroll speed")
         }
     }
 
-    private fun replayUploadedClip(path: String, stride: Int = 1, phase: Int = 0, key: String = "pets"): RecordingInventoryReplay =
+    private fun replayUploadedClip(path: String, stride: Int = 1, phase: Int = 0, key: String = "pets", speed: Int = 1): RecordingInventoryReplay =
         File(path).inputStream().buffered().use { stream ->
             val header = buildString {
                 while (true) {
@@ -398,7 +400,7 @@ class GuidedRecordingFlowTest {
                 check(timestampBytes == Long.SIZE_BYTES)
                 val pixels = stream.readNBytes(width * height)
                 check(pixels.size == width * height)
-                if (index++ % stride == phase) replay.offer(pixels, clock.getLong(0))
+                if (index++ % stride == phase) replay.offer(pixels, if (speed == 1) clock.getLong(0) else (clock.getLong(0) + speed / 2) / speed + 1)
             }
             if (header.contains("\"frames\"")) assertEquals(number("frames").toInt(), index)
             replay

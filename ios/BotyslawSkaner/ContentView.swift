@@ -339,11 +339,12 @@ struct ContentView: View {
             Text("Sprawdź każdą wartość, w tym liczebność obu list. Uzupełnij brakujące odczyty ręcznie. Pola dodatkowe mogą pozostać puste.")
                 .listRowBackground(ScannerAppearance.panel)
             ForEach(ResourceInput.fields) { field in
+                let hasUnconfirmedList = needsListConfirmation(field.id)
                 let empty = entries[field.id, default: ""].trimmingCharacters(in: .whitespaces).isEmpty
                 let estimatedList = (field.id == "mounts" || field.id == "pets") &&
                     capture?.abbreviated.contains(field.id) == true
                 let needsReview = (!field.optional && empty) || (!reviewedFields.contains(field.id) &&
-                    (capture?.manualFields?.contains(field.id) == true || estimatedList))
+                    (hasUnconfirmedList || capture?.manualFields?.contains(field.id) == true || estimatedList))
                 VStack(alignment: .leading) {
                     Text(field.title)
                         .font(.subheadline)
@@ -358,6 +359,18 @@ struct ContentView: View {
                         Text("Brak wycinka")
                             .font(.caption)
                             .foregroundStyle(ScannerAppearance.muted)
+                    }
+                    if hasUnconfirmedList && suggestions(for: field.id).isEmpty {
+                        Text("Brak danych z listy. 0 to wartość startowa.")
+                            .font(.caption)
+                            .foregroundStyle(ScannerAppearance.muted)
+                        Button("Potwierdź 0") {
+                            entries[field.id] = "0"
+                            reviewedFields.insert(field.id)
+                            pendingUpload = nil
+                            sent = false
+                        }
+                        .buttonStyle(ScannerButtonStyle())
                     }
                     ForEach(suggestions(for: field.id), id: \.self) { suggestion in
                         Button("Użyj sugestii: \(suggestion)") {
@@ -435,6 +448,11 @@ struct ContentView: View {
             let opened = await UIApplication.shared.open(discordURL)
             DiagnosticEvents.app.record(opened ? "discord.opened" : "discord.open_failed", "web")
         }
+    }
+
+    private func needsListConfirmation(_ field: String) -> Bool {
+        guard field == "mounts" || field == "pets", let capture, !capture.active else { return false }
+        return capture.values[field] == nil
     }
 
     private func suggestions(for field: String) -> [Int64] {
@@ -545,6 +563,9 @@ struct ContentView: View {
         capture = latest
         reviewedFields.removeAll()
         entries = latest.values.mapValues { String($0) }
+        for field in ["mounts", "pets"] where needsListConfirmation(field) {
+            entries[field] = String(suggestions(for: field).first ?? 0)
+        }
         pendingUpload = nil
         sent = false
     }
@@ -586,6 +607,10 @@ struct ContentView: View {
         }
         var values: [String: Int64] = [:]
         for field in ResourceInput.fields {
+            if needsListConfirmation(field.id) && !reviewedFields.contains(field.id) {
+                message = "Potwierdź sugestię albo wpisz liczbę w polu „\(field.title)”."
+                return
+            }
             let raw = entries[field.id, default: ""].trimmingCharacters(in: .whitespacesAndNewlines)
             if field.optional && raw.isEmpty { continue }
             guard let number = Int64(raw), (0...9_000_000_000_000).contains(number), !field.isCost || number > 0 else {

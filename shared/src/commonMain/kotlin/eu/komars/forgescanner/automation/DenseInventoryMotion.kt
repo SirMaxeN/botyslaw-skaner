@@ -27,10 +27,12 @@ internal class DenseInventoryMotion(initialPitch: Double, private val replay: Bo
     private var lastPhase: Double? = null
     private var phaseTravel = 0.0
     private var phaseGaps = 0
+    private var phaseNearHalfRow = 0
+    private var recoveredMatches = 0
     private var phaseTail: Long? = null
 
     val hasLongTravel: Boolean get() = offset > pitch * 6
-    val diagnostic: String get() = "denseFrames=$frames,denseRejected=$rejected,denseMovingGaps=$movingGaps,movingInputGaps=$movingInputGaps,denseRows=${(offset / pitch).roundToInt()},pitchTenths=${(pitch * 10).roundToInt()}"
+    val diagnostic: String get() = "denseFrames=$frames,denseRejected=$rejected,denseMovingGaps=$movingGaps,movingInputGaps=$movingInputGaps,denseRows=${(offset / pitch).roundToInt()},pitchTenths=${(pitch * 10).roundToInt()},phaseGaps=$phaseGaps,phaseNearHalfRow=$phaseNearHalfRow,recoveredMatches=$recoveredMatches"
 
     fun offer(frame: GrayScrollFrame) {
         val prior = previous
@@ -42,7 +44,7 @@ internal class DenseInventoryMotion(initialPitch: Double, private val replay: Bo
             firstRowBottom = it
             pitch = measureInitialPitch(frame) ?: pitch
         }
-        if (replay && first != null) trackGridPhase(frame, inputGap)
+        val gridShift = if (replay && first != null) trackGridPhase(frame, inputGap) else null
         if (prior != null) {
             val elapsed = (frame.timestampNanos - prior.timestampNanos) / 1_000_000
             val maxShift = (pitch * .46).toInt().coerceAtLeast(3)
@@ -51,6 +53,15 @@ internal class DenseInventoryMotion(initialPitch: Double, private val replay: Bo
             val forward = if (recentShift >= pitch * .20 && elapsed <= 70) extended else limit
             val backward = if (recentShift <= -pitch * .20 && elapsed <= 70) extended else limit
             val move = displacement(prior, frame, backward, forward)
+                ?: gridShift?.takeIf { elapsed == inputGap && inputGap in 1..50 && abs(it) < pitch * .43 }
+                    ?.let { shift ->
+                        val center = shift.roundToInt()
+                        val radius = (pitch * .12).roundToInt().coerceAtLeast(3)
+                        // The grid can suggest a wider search, but the pixel
+                        // matcher must still verify the proposed displacement.
+                        match(prior, frame, center - radius, center + radius, shift)
+                            ?.also { recoveredMatches++ }
+                    }
             if (move == null) {
                 rejected++
             } else if (elapsed > 100 && abs(move) > pitch * .10) {
@@ -89,7 +100,7 @@ internal class DenseInventoryMotion(initialPitch: Double, private val replay: Bo
         if (lastPhase != null) phaseTail = countAt(phaseTravel)
     }
 
-    private fun trackGridPhase(frame: GrayScrollFrame, inputGap: Long) {
+    private fun trackGridPhase(frame: GrayScrollFrame, inputGap: Long): Double? {
         // The dominant spatial frequency gives the position within a row.
         // Taper the viewport edges so entering and leaving rows contribute less.
         val weights = phaseWeights ?: Array(2) { component ->
@@ -111,14 +122,19 @@ internal class DenseInventoryMotion(initialPitch: Double, private val replay: Bo
         if (real * real + imaginary * imaginary < frame.width.toDouble() * frame.width) {
             phaseGaps++
             lastPhase = null
-            return
+            return null
         }
         val phase = atan2(imaginary, real)
-        lastPhase?.let { prior ->
+        val shift = lastPhase?.let { prior ->
             val angle = prior - phase
-            phaseTravel += atan2(sin(angle), cos(angle)) * pitch / (2 * PI)
+            atan2(sin(angle), cos(angle)) * pitch / (2 * PI)
         }
         lastPhase = phase
+        if (shift != null) {
+            phaseTravel += shift
+            if (abs(shift) >= pitch * .43) phaseNearHalfRow++
+        }
+        return shift
     }
 
     fun estimate(useGridPhase: Boolean): Long? = tail?.takeIf {
@@ -137,6 +153,11 @@ internal class DenseInventoryMotion(initialPitch: Double, private val replay: Bo
     fun candidate(): Long? = bridgedTail?.takeIf {
         hasLongTravel && frames >= 30 && rejected <= maxOf(8, frames / 20) &&
             movingInputGaps <= maxOf(3, frames / 50)
+    } ?: phaseTail?.takeIf { count ->
+        // Only offer the independent estimate for manual verification when
+        // the grid was visible continuously and rarely moved by half a row.
+        replay && hasLongTravel && frames >= 30 && phaseGaps == 0 &&
+            phaseNearHalfRow <= maxOf(2, frames / 200) && count > 0
     }
 
     private fun displacement(old: GrayScrollFrame, next: GrayScrollFrame, backward: Int, forward: Int): Double? {

@@ -17,6 +17,7 @@ internal class RecordingInventory(
     private var settledReference: GrayScrollFrame? = null
     private var firstFrame: GrayScrollFrame? = null
     private var latestFrame: GrayScrollFrame? = null
+    private var fallbackSuggestion: Long? = null
     var diagnostic: String? = null
         private set
     private var stillSinceMillis = 0L
@@ -70,7 +71,7 @@ internal class RecordingInventory(
     }
 
     fun suggestion(): Long? =
-        dense?.candidate()?.takeIf { endVisible }?.minus(baseCount)?.takeIf { it >= 0 }
+        dense?.candidate()?.takeIf { endVisible }?.minus(baseCount)?.takeIf { it >= 0 } ?: fallbackSuggestion
 
     fun finish(): RecordingValue? {
         dense?.estimate(endVisible)?.takeIf { kind != GameScreenKind.MOUNTS || endVisible }?.let { count ->
@@ -78,6 +79,7 @@ internal class RecordingInventory(
             return RecordingValue(key, count - baseCount, true)
         }
         val result = session.finish()
+        if (replayFullSequence) fallbackSuggestion = (result.count - baseCount).takeIf { it > 0 }
         diagnostic = "$key:frames=${result.frames},gap=${result.largestGapMillis},uncertain=${result.uncertainFrames},inferred=${result.inferredRows},lowConfidence=${result.lowConfidence},end=$endVisible"
         val first = firstFrame
         val last = latestFrame
