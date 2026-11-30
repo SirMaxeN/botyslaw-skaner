@@ -333,6 +333,22 @@ class GuidedRecordingFlowTest {
 
     @Test fun replaysTheUploadedIPadPetClipWithItsSourceTimestamps() {
         val path = System.getenv("BOTYSLAW_IPAD_PETS_DEVICE_CAPTURE") ?: return
+        val replay = replayUploadedClip(path)
+        assertEquals(null, replay.finish())
+        assertEquals(null, replay.suggestion)
+    }
+
+    @Test fun countsTheSamePetListWithDenseAndThinnedCapture() {
+        val path = System.getenv("BOTYSLAW_IPAD_PETS_DENSE_CAPTURE") ?: return
+        for ((stride, phase) in listOf(1 to 0, 2 to 0, 2 to 1, 3 to 0)) {
+            val replay = replayUploadedClip(path, stride, phase)
+            val count = requireNotNull(replay.finish()).value
+            println("Dense uploaded clip: stride=$stride phase=$phase count=$count")
+            assertTrue(count in 552L..572L, "Android reference 562, stride=$stride phase=$phase, got $count")
+        }
+    }
+
+    private fun replayUploadedClip(path: String, stride: Int = 1, phase: Int = 0): RecordingInventoryReplay =
         File(path).inputStream().buffered().use { stream ->
             val header = buildString {
                 while (true) {
@@ -348,19 +364,15 @@ class GuidedRecordingFlowTest {
             val height = number("height").toInt()
             val replay = RecordingInventoryReplay(RecordingInventoryClip("pets", width, height, number("pitch").toDouble()))
             val clock = java.nio.ByteBuffer.allocate(Long.SIZE_BYTES).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-            repeat(number("frames").toInt()) {
+            repeat(number("frames").toInt()) { index ->
                 check(stream.readNBytes(clock.array(), 0, Long.SIZE_BYTES) == Long.SIZE_BYTES)
                 val pixels = stream.readNBytes(width * height)
                 check(pixels.size == width * height)
-                replay.offer(pixels, clock.getLong(0))
+                if (index % stride == phase) replay.offer(pixels, clock.getLong(0))
             }
             assertEquals(-1, stream.read())
-            val result = replay.finish()
-            println("Uploaded clip: reading=$result; suggestion=${replay.suggestion}; ${replay.diagnostic}")
-            assertEquals(null, result)
-            assertEquals(null, replay.suggestion)
+            replay
         }
-    }
 
     @Test fun sparsePetClipDoesNotPublishALargeUndercount() {
         val file = System.getenv("BOTYSLAW_IPAD_PETS_RGB")?.let(::File) ?: return

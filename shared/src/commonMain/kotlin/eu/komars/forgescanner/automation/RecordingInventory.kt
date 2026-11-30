@@ -12,7 +12,7 @@ internal class RecordingInventory(
 ) {
     private val session = ScrollAnalysisSession(5, rowHeight, allowEstimation = true)
     private val end = InventoryEndDetector()
-    private val dense = if (kind == GameScreenKind.PETS) DenseInventoryMotion(pitch) else null
+    private val dense = if (kind == GameScreenKind.PETS) DenseInventoryMotion(pitch, replayFullSequence) else null
     private val matcher = ScrollSequenceAnalyzer()
     private var settledReference: GrayScrollFrame? = null
     private var firstFrame: GrayScrollFrame? = null
@@ -71,7 +71,7 @@ internal class RecordingInventory(
         dense?.candidate()?.takeIf { endVisible }?.minus(baseCount)?.takeIf { it >= 0 }
 
     fun finish(): RecordingValue? {
-        dense?.estimate()?.let { count ->
+        dense?.estimate(endVisible)?.let { count ->
             diagnostic = "$key:${dense.diagnostic},end=$endVisible"
             return RecordingValue(key, count - baseCount, true)
         }

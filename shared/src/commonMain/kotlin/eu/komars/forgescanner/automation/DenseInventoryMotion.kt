@@ -1,11 +1,15 @@
 package eu.komars.forgescanner.automation
 
 import eu.komars.forgescanner.model.GrayScrollFrame
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.roundToInt
 
 /** Matches nearby frames, using observed motion direction when a drag crosses half a row. */
-internal class DenseInventoryMotion(initialPitch: Double) {
+internal class DenseInventoryMotion(initialPitch: Double, private val replay: Boolean) {
     private var pitch = initialPitch
     private var previous: GrayScrollFrame? = null
     private var lastInputNanos: Long? = null
@@ -19,6 +23,11 @@ internal class DenseInventoryMotion(initialPitch: Double) {
     private var frames = 0
     private var movingGaps = 0
     private var recentShift = 0.0
+    private var phaseWeights: Array<DoubleArray>? = null
+    private var lastPhase: Double? = null
+    private var phaseTravel = 0.0
+    private var phaseGaps = 0
+    private var phaseTail: Long? = null
 
     val hasLongTravel: Boolean get() = offset > pitch * 6
     val diagnostic: String get() = "denseFrames=$frames,denseRejected=$rejected,denseMovingGaps=$movingGaps,movingInputGaps=$movingInputGaps,denseRows=${(offset / pitch).roundToInt()},pitchTenths=${(pitch * 10).roundToInt()}"
@@ -33,6 +42,7 @@ internal class DenseInventoryMotion(initialPitch: Double) {
             firstRowBottom = it
             pitch = measureInitialPitch(frame) ?: pitch
         }
+        if (replay && first != null) trackGridPhase(frame, inputGap)
         if (prior != null) {
             val elapsed = (frame.timestampNanos - prior.timestampNanos) / 1_000_000
             val maxShift = (pitch * .46).toInt().coerceAtLeast(3)
@@ -62,15 +72,57 @@ internal class DenseInventoryMotion(initialPitch: Double) {
             val occupied = trailingCells(frame, bottom)
             if (occupied in 1..4 && frame.height - bottom >= 3) {
                 tail = lastRow * 5L + occupied
+                if (lastPhase != null) {
+                    val phaseRow = ((phaseTravel + bottom - first) / pitch).roundToInt()
+                    phaseTail = phaseRow * 5L + occupied
+                }
                 val bridgedLastRow = ((offset + bridgedOffset + bottom - first) / pitch).roundToInt()
                 bridgedTail = bridgedLastRow * 5L + occupied
             }
         }
     }
 
-    fun estimate(): Long? = tail?.takeIf {
+    private fun trackGridPhase(frame: GrayScrollFrame, inputGap: Long) {
+        // The dominant spatial frequency gives the position within a row.
+        // Taper the viewport edges so entering and leaving rows contribute less.
+        val weights = phaseWeights ?: Array(2) { component ->
+            DoubleArray(frame.height) { y ->
+                val taper = .5 - .5 * cos(2 * PI * y / (frame.height - 1))
+                val angle = 2 * PI * y / pitch
+                taper * if (component == 0) cos(angle) else sin(angle)
+            }
+        }.also { phaseWeights = it }
+        var real = 0.0
+        var imaginary = 0.0
+        for (y in 0 until frame.height) {
+            var ink = 0
+            for (x in 8 until frame.width - 8) if (frame.pixel(x, y) < 185) ink++
+            real += ink * weights[0][y]
+            imaginary += ink * weights[1][y]
+        }
+        if (inputGap > 100) phaseGaps++
+        if (real * real + imaginary * imaginary < frame.width.toDouble() * frame.width) {
+            phaseGaps++
+            lastPhase = null
+            return
+        }
+        val phase = atan2(imaginary, real)
+        lastPhase?.let { prior ->
+            val angle = prior - phase
+            phaseTravel += atan2(sin(angle), cos(angle)) * pitch / (2 * PI)
+        }
+        lastPhase = phase
+    }
+
+    fun estimate(useGridPhase: Boolean): Long? = tail?.takeIf {
         hasLongTravel && frames >= 30 && rejected <= maxOf(4, frames / 30) &&
             movingGaps <= maxOf(2, frames / 100)
+    }?.let { baseline ->
+        // Missing frames make the number of whole rows unobservable. Keep the
+        // original match when cadence or the independent estimate disagrees.
+        phaseTail?.takeIf {
+            useGridPhase && phaseGaps <= 1 && abs(it - baseline) <= 30
+        } ?: baseline
     }
 
     // A retained still frame can span several valid inputs. Accumulate its later
