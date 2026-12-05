@@ -18,7 +18,7 @@ Signed APK: `./gradlew.bat :app:assembleRelease`. Google Play bundle: `./gradlew
 
 ## Use
 
-1. Pair with Discord if synchronization is wanted; local scanning also works without pairing. Options opens settings, Help contains the instructions, and Demo mode is available in Options even before granting overlay permission.
+1. Pair with Discord if synchronization is wanted; local scanning also works without pairing. Options opens settings, Help contains the instructions. Entering the pairing code `demo` starts a local demo for store reviewers: nothing is sent, and "Odłącz od Discorda" ends it.
 2. Grant overlay access and choose the primary **Automatyczny odczyt** (Automatic read) action. Separately enable gesture control after reading its disclosure, then share only Forge Master in Android's capture dialog.
 3. Complete the initial configuration. The app proposes counters and navigation controls from stable headers, footers, modal frames and selected tabs; inventory artwork and currency-button state can change, but every proposed rectangle, including a detected close X, waits for your confirmation or redrawing. Both full inventory viewports, including empty space below a short list, are proposed from surrounding fixed controls. Confirm them or redraw the areas; unsupported layouts require manual selection. Counter proposals include the icon and the complete counter bar with room for growing resource values; the hammer region covers the lower anvil base.
 4. For later scans, start on the hammer screen and press Scan. The app reads the saved regions, taps saved navigation coordinates and scrolls the lists. Runtime does not repeat full-scene detection or checkpoint comparisons. STOP and Finish list remain available.

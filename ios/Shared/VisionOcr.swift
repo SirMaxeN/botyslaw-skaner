@@ -1,6 +1,17 @@
 import Vision
 
 enum VisionOcr {
+    // ReplayKit resource scans use a single fast request per crop.
+    static func recognizeCounterInBroadcast(_ image: CGImage) throws -> String? {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .fast
+        request.usesLanguageCorrection = false
+        try VNImageRequestHandler(cgImage: image).perform([request])
+        let lines = request.results?.sorted { $0.boundingBox.midY > $1.boundingBox.midY }
+            .compactMap { $0.topCandidates(1).first?.string } ?? []
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    }
+
     static func recognize(_ image: CGImage, regions: [String: CGRect]) throws -> [String: String] {
         let requests = regions.map { key, region -> (String, VNRecognizeTextRequest) in
             let request = VNRecognizeTextRequest()

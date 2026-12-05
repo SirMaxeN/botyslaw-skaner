@@ -27,6 +27,17 @@ class TopCountersTest {
         assertTrue(red.region.width > w / 7, "covers the number: ${red.region}")
     }
 
+    @Test fun aGreenVialAloneDoesNotBecomeARedCounter() {
+        val width = 360
+        val height = 780
+        val pixels = IntArray(width * height) { 0xFFFFFFFF.toInt() }
+        for (y in 65 until 82) for (x in 19 until 69) pixels[y * width + x] = 0xFF666666.toInt()
+        for (y in 64 until 82) for (x in 8 until 22) pixels[y * width + x] = 0xFF10DF15.toInt()
+        val screen = GameScreenKind.TECHNOLOGY
+        assertTrue(TopCounters.forCounter(TopCounters.Icon.GREEN, screen, width, height, pixels) != null)
+        assertEquals(null, TopCounters.forCounter(TopCounters.Icon.RED, screen, width, height, pixels))
+    }
+
     @Test fun petsTabHasShellsOnTheLeftAndGemsOnTheRight() {
         val (w, h, p) = load("pets-screen.png") ?: return
         val shells = TopCounters.forField(ResourceField.SHELLS, GameScreenKind.PETS, w, h, p)

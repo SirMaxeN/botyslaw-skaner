@@ -74,6 +74,8 @@ class AutoScanOverlay(private val context: Context, private val calibrations: Ca
         set(value) {field=value;reportIndicator()}
     private var returningHome = false
         set(value) {field=value;reportIndicator()}
+    /** Nothing is read, proposed or selected now: Botysław may appear over the game (user request 2026-12-05). */
+    val idle get() = !proposing && !running && !validating && !returningHome && !selecting
     private var status = "Rozpocznij na ekranie młotków. Nie dotykaj gry podczas automatycznego skanu."
     private var activeStep: AutoScanStep? = null
     private var panelWidth = 0
@@ -336,6 +338,29 @@ class AutoScanOverlay(private val context: Context, private val calibrations: Ca
     }
     fun clearSettings() { hide(); store.clear(); checkpoints.clear(); calibrationFlow.clear(); automaticSetupAttempted = null; completed = false }
     private fun ready() = store.isReady(calibrations)
+    /** What Botysław says over the game in this panel's current state (user request 2026-12-05); empty when hidden or busy. */
+    fun helpLines(): List<String> {
+        if (root == null || !idle) return emptyList()
+        val setup = setupIndex?.let { AutoScanStep.entries.getOrNull(it) }
+        return when {
+            focusRetryWaiting -> listOf("Czekam, aż gra będzie na wierzchu. Jeśli nic się nie dzieje, dotknij „Anuluj” i spróbuj jeszcze raz.")
+            focusRetryAvailable -> listOf("Nie widzę gry na ekranie. Otwórz Forge Master i dotknij „Ponów próbę”.",
+                "Gra jest otwarta, a ja jej nie widzę? Zamknij powiadomienia i dotknij „Ponów próbę”.")
+            completed -> listOf("Skan gotowy! Dotknij „Wyniki”, sprawdź liczby i wyślij je do bota.",
+                "Coś się nie zgadza? „Ponowny odczyt” przejdzie po ekranach jeszcze raz.")
+            setup != null -> ResourceSetupScreens.forStep(setup).let { screen ->
+                listOf("Ustawiamy ekran: ${screen.title}. Otwórz go w grze i dotknij „Popraw pola ekranu”.", screen.instruction,
+                    "Ramka ma objąć cały licznik z ikoną i zapasem na większą liczbę.")
+            }
+            checkScreenOnStart -> listOf("Poprzedni skan się nie skończył: $status",
+                "Wróć do ekranu młotków i dotknij „Skanuj”. Zatwierdzone pola zostają.",
+                "Ciągle ten sam ekran sprawia kłopot? Menu → popraw pola tego ekranu.")
+            !ready() -> listOf("Zacznijmy od ustawienia pól. Otwórz ekran młotków i dotknij „Ustaw pola”.",
+                "Ustawianie robisz tylko raz, potem każdy skan idzie sam.")
+            else -> listOf("Wszystko gotowe. Otwórz ekran młotków i dotknij „Skanuj”, a potem odłóż telefon.",
+                "W czasie skanu nie dotykaj gry. STOP zatrzymuje mnie w każdej chwili.")
+        }
+    }
     /** Events of the current scan, uploaded once when it ends (no images). */
     private val scanEvents = ArrayList<org.json.JSONObject>()
     /** Whole-screen recognition (~2 s) at start only after a failed/stopped scan ("Kontynuuj"). */
@@ -366,7 +391,46 @@ class AutoScanOverlay(private val context: Context, private val calibrations: Ca
         val token = generation
         GestureConnection.requestArm(bounds.width(), bounds.height()) { result ->
             if (token != generation || !returningHome || CaptureConnection.state != CaptureState.READY) { GestureConnection.cancel(); return@requestArm }
-            result.fold({ gesture = it; returnHome(token) }, { focusRetryAvailable=it is eu.komars.forgescanner.automation.GameForegroundUnavailable;fail(it.message ?: "Nie można uruchomić gestów.") })
+            result.fold({ gesture = it; clearStartupScreens(token) { returnHome(token) } }, { focusRetryAvailable=it is eu.komars.forgescanner.automation.GameForegroundUnavailable;fail(it.message ?: "Nie można uruchomić gestów.") })
+        }
+    }
+
+    /**
+     * After a long break Forge Master first shows "Łączenie…" and often a popup such as "Nagroda offline" (user report
+     * 2026-12-05). Before the first frame of a scan or of the setup: wait while the game connects and close popups with
+     * their red X. Only at the start, because research steps open red-X popups on purpose.
+     */
+    private fun clearStartupScreens(token: Int, then: () -> Unit) {
+        eu.komars.forgescanner.automation.StartupScreenGuard(
+            frame = { next -> capture(next) },
+            tap = { x, y, next -> tapClose(x, y, token, next) },
+            say = { status = it; show() },
+            alive = { token == generation },
+            fail = ::fail,
+            log = { scanLog("startup-screen", "found" to it) },
+        ).run(then)
+    }
+    /** Taps the popup's X: with the scan's gesture session, or (during setup) with one armed only for this tap. */
+    private fun tapClose(x: Float, y: Float, token: Int, then: () -> Unit) {
+        val running = gesture
+        if (running != null) {
+            GestureConnection.tap(running, x, y) { result ->
+                if (token != generation) return@tap
+                if (result.isFailure) fail(result.exceptionOrNull()?.message ?: "Nie udało się zamknąć okienka gry.") else then()
+            }
+            return
+        }
+        val bounds = physicalBounds()
+        GestureConnection.requestArm(bounds.width(), bounds.height()) { armed ->
+            if (token != generation) { GestureConnection.cancel(); return@requestArm }
+            armed.fold({ session ->
+                GestureConnection.tap(session, x, y) { result ->
+                    GestureConnection.cancel()
+                    if (token != generation) return@tap
+                    if (result.isFailure) fail(result.exceptionOrNull()?.message ?: "Nie udało się zamknąć okienka gry.") else then()
+                }
+            }, { focusRetryAvailable = it is eu.komars.forgescanner.automation.GameForegroundUnavailable
+                fail("Zamknij okienko gry czerwonym X i dotknij „Popraw pola ekranu”.") })
         }
     }
 
@@ -601,13 +665,13 @@ class AutoScanOverlay(private val context: Context, private val calibrations: Ca
         if (!current()) return
         val choices = OcrChoices.unique(analysis.candidates, target.field.isCost).filter { it.field == target.field }
         val app=context.applicationContext as ScannerApplication
-        val remembered=if(!app.demo && target.field.isCost) eu.komars.forgescanner.model.ConfirmedCostPolicy.choose(
+        val remembered=if(target.field.isCost) eu.komars.forgescanner.model.ConfirmedCostPolicy.choose(
             eu.komars.forgescanner.model.ConfirmedCostMemory(context).get(app.mobile.name.orEmpty(),target.field),choices) else null
         if(remembered!=null) {complete(Result.success(AutoReading(remembered.value,source="Bieżący odczyt zgodny z zatwierdzonym kosztem: ${remembered.sourceText}")));return}
         // Only costs are persistent enough to reuse a previous choice between the same OCR alternatives.
         val choicePrefs=context.getSharedPreferences("counter_choices_v1",0)
         val choiceKey="${target.name}:${choices.map { it.value }.sorted().joinToString(",")}"
-        val rememberedChoice=if(target.field.isCost&&choices.size>1&&!app.demo)choicePrefs.getLong(choiceKey,-1L).takeIf { v -> choices.any { it.value==v } } else null
+        val rememberedChoice=if(target.field.isCost&&choices.size>1)choicePrefs.getLong(choiceKey,-1L).takeIf { v -> choices.any { it.value==v } } else null
         if(rememberedChoice!=null) {
             val chosen=choices.first { it.value==rememberedChoice }
             complete(Result.success(AutoReading(chosen.value,approximate=chosen.approximate,source="Zapamiętany wybór gracza: ${chosen.sourceText}")));return
@@ -653,10 +717,8 @@ class AutoScanOverlay(private val context: Context, private val calibrations: Ca
                     dismissPrompt()
                     // Learn right away: remember this choice for the same readings, teach the game font the digits of
                     // this crop and share the learned digits with every phone (/mobile/learning), not only after review.
-                    if (!app.demo) {
-                        if (target.field.isCost && choices.size > 1) choicePrefs.edit().putLong(choiceKey, chosen.value).apply()
-                        if (!chosen.approximate) learnCounter(target, chosen.value, abbreviatedLabel)
-                    }
+                    if (target.field.isCost && choices.size > 1) choicePrefs.edit().putLong(choiceKey, chosen.value).apply()
+                    if (!chosen.approximate) learnCounter(target, chosen.value, abbreviatedLabel)
                     complete(Result.success(AutoReading(chosen.value, approximate = chosen.approximate,
                         source = "Potwierdzono ręcznie: ${chosen.sourceText}")))
                 }
@@ -688,11 +750,10 @@ class AutoScanOverlay(private val context: Context, private val calibrations: Ca
     }
 
     private fun learnCounter(target: ScanTarget, value: Long, abbreviatedLabel: Boolean = false) {
-        val app = context.applicationContext as ScannerApplication
-        if (app.demo || target.isInventory) return
+        if (target.isInventory) return
         if (abbreviatedLabel) { runCatching { eu.komars.forgescanner.battle.GameDigitMemory.shared?.discardCounterCrop(target.field.name) }; return }
         runCatching { eu.komars.forgescanner.battle.GameDigitMemory.shared?.confirmCounter(target.field.name, value) }
-        runCatching { app.knowledge.syncAsync(force = true) }
+        runCatching { (context.applicationContext as ScannerApplication).knowledge.syncAsync(force = true) }
     }
 
     private fun showManualReading(step: AutoScanStep, target: ScanTarget, token: Int,
@@ -927,11 +988,19 @@ class AutoScanOverlay(private val context: Context, private val calibrations: Ca
         returningHome = false; proposing = false; selecting = false; validating = false; protectedRegion = null; status = message; show()
     }
 
+    /** The first setup screen was already checked for the connecting screen and game popups. */
+    private var startupChecked = false
     private fun configure(step: AutoScanStep) {
         setupRequested=true
         if (selecting || running || validating) return
         val token = generation
         selecting = true; proposing = true
+        // Setup started right after opening the game: wait for it to connect and close its popups first.
+        if (step == AutoScanStep.HAMMERS && !startupChecked) {
+            clearStartupScreens(token) { if (token == generation) { selecting = false; proposing = false; startupChecked = true; configure(step) } }
+            return
+        }
+        startupChecked = false
         capture { bitmap ->
             if (token != generation || calibrationFlow.current != step) { proposing = false; selecting = false; recycle(bitmap); show(); return@capture }
             val width = bitmap.width; val height = bitmap.height

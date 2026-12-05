@@ -10,9 +10,11 @@ android {
         manifestPlaceholders["appLabel"] = "Botysław Skaner"
         minSdk = 26
         targetSdk = 36
-        versionCode = 74
-        versionName = "1.7.7"
+        versionCode = 75
+        versionName = "1.7.8"
         buildConfigField("boolean", "PLAY_DISTRIBUTION", "false")
+        // AUTO Test builds show every tutorial each time and start once unpaired, so the first-run flow can be tested.
+        buildConfigField("boolean", "TUTORIAL_TESTING", "false")
         testInstrumentationRunner = "eu.komars.forgescanner.ScannerSmokeInstrumentation"
     }
     buildFeatures { buildConfig = true }
@@ -43,6 +45,7 @@ android {
         applicationIdSuffix = ".autotest"
         versionNameSuffix = "-auto-test"
         manifestPlaceholders["appLabel"] = "Botysław WALKA Test"
+        buildConfigField("boolean", "TUTORIAL_TESTING", "true")
         matchingFallbacks += listOf("debug")
     }
     buildTypes.create("play") {

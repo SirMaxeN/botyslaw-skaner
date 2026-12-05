@@ -17,7 +17,7 @@ class SharedKnowledgeSync(private val context:Context,private val mobile:MobileS
  private val running=java.util.concurrent.atomic.AtomicBoolean(false)
 
  fun syncAsync(force:Boolean=false) {
-  if(!mobile.paired)return
+  if(!mobile.paired||mobile.demo)return
   if(!force&&System.currentTimeMillis()-prefs.getLong("lastAttempt",0)<10*60_000L)return
   if(!running.compareAndSet(false,true))return
   Thread {

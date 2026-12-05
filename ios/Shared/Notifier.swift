@@ -13,6 +13,7 @@ final class Notifier {
         content.sound = .default
         let request = UNNotificationRequest(identifier: "botyslaw.prompt", content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request) { [logger] error in
+            DiagnosticEvents.broadcast.record(error == nil ? "notification.enqueued" : "notification.enqueue_failed")
             if error != nil { logger.error("Nie udało się pokazać powiadomienia. Instrukcja pozostaje dostępna w aplikacji.") }
         }
     }

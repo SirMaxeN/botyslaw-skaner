@@ -13,11 +13,12 @@ data class GameUiProposal(val region: PixelRegion, val confidence: Float, val re
  * Coordinates are derived from connected UI components, not saved absolute tap positions.
  * Unknown or conflicting layouts deliberately return no proposal.
  */
-class GameUiGeometryDetector(private val width: Int, private val height: Int, private val pixels: IntArray, allowTabletAspect: Boolean = false) {
+class GameUiGeometryDetector(private val width: Int, private val height: Int, private val pixels: IntArray, private val allowTabletAspect: Boolean = false) {
     private data class Component(val box: PixelRegion, val area: Int) {
         val x get() = (box.left + box.right) / 2.0
         val y get() = (box.top + box.bottom) / 2.0
     }
+    val compactTabletLayout = allowTabletAspect && height < width * 1.5
     private val valid = width >= 100 && height >= width * (if (allowTabletAspect) 1.25 else 1.5) && height <= width * 2.8 &&
         width.toLong() * height <= 600_000 && pixels.size.toLong() == width.toLong() * height
     private fun red(color: Int) = channel(color, 16) > 145 && channel(color, 8) < 155 && channel(color, 0) < 180
@@ -80,7 +81,11 @@ class GameUiGeometryDetector(private val width: Int, private val height: Int, pr
             2 -> GameScreenKind.TECHNOLOGY
             else -> GameScreenKind.UNKNOWN
         }
-        return if (close == null && potion != null && homeForgeButtons().isNotEmpty() &&
+        // A notification badge can cover the research icon on iOS. The forge,
+        // hammer counter and equipment card together identify the home layout.
+        val hasHomeNavigation = potion != null ||
+            (allowTabletAspect && !compactTabletLayout && mountCard != null && hammer != null)
+        return if (close == null && hasHomeNavigation && homeForgeButtons().isNotEmpty() &&
             !CloseButtonPixelDetector().hasGameplayClose(width,height,pixels))
             GameScreenKind.HOME else GameScreenKind.UNKNOWN
     }
@@ -89,14 +94,18 @@ class GameUiGeometryDetector(private val width: Int, private val height: Int, pr
         if(!valid) return null
         val kind = screenKind()
         val box = when(step) {
-            AutoScanStep.HAMMERS -> hammer.takeIf { kind==GameScreenKind.HOME }
+            AutoScanStep.HAMMERS -> if (kind == GameScreenKind.HOME) {
+                hammer ?: tabletHammerCounter()
+            } else null
             AutoScanStep.OPEN_MOUNTS -> mountCard.takeIf { kind==GameScreenKind.HOME }
             AutoScanStep.OPEN_RESEARCH -> potion.takeIf { kind==GameScreenKind.HOME }
             AutoScanStep.MOUNT_LIST -> mountViewport().takeIf { kind == GameScreenKind.MOUNTS }
             AutoScanStep.PET_LIST -> petsViewport().takeIf { kind == GameScreenKind.PETS }
             AutoScanStep.MOUNT_KEYS -> keys.takeIf { kind==GameScreenKind.MOUNTS }
             AutoScanStep.MOUNT_COST -> mountCost.takeIf { kind==GameScreenKind.MOUNTS }
-            AutoScanStep.SKILL_TICKETS -> ticket.takeIf { kind==GameScreenKind.SKILLS }
+            AutoScanStep.SKILL_TICKETS -> if (kind == GameScreenKind.SKILLS) {
+                if (compactTabletLayout) tabletWalletDigits(step) else ticket
+            } else null
             AutoScanStep.SKILL_COST -> skillCost.takeIf { kind==GameScreenKind.SKILLS }
             AutoScanStep.OPEN_SKILLS -> tabs?.takeIf { kind==GameScreenKind.SKILLS || kind==GameScreenKind.PETS || kind==GameScreenKind.TECHNOLOGY }?.let { tab(it,0) }
             AutoScanStep.OPEN_PETS -> tabs?.takeIf { kind==GameScreenKind.SKILLS || kind==GameScreenKind.PETS || kind==GameScreenKind.TECHNOLOGY }?.let { tab(it,1) }
@@ -105,7 +114,17 @@ class GameUiGeometryDetector(private val width: Int, private val height: Int, pr
             AutoScanStep.CLOSE_RESEARCH -> close.takeIf { kind==GameScreenKind.SKILLS || kind==GameScreenKind.PETS || kind==GameScreenKind.TECHNOLOGY }
             // Top-bar extras: icon + number (grey pill on the tabs screens, plain text on the home screen).
             AutoScanStep.COINS, AutoScanStep.GEMS, AutoScanStep.SHELLS, AutoScanStep.RED_VIALS, AutoScanStep.GREEN_VIALS ->
-                TopCounters.forField(requireNotNull(step.target).field, kind, width, height, pixels)
+                when {
+                    compactTabletLayout && kind == GameScreenKind.HOME &&
+                        (step == AutoScanStep.COINS || step == AutoScanStep.GEMS) -> tabletWalletDigits(step)
+                    compactTabletLayout && kind == GameScreenKind.PETS && step == AutoScanStep.SHELLS ->
+                        tabletTopBar(0)
+                    compactTabletLayout && kind == GameScreenKind.TECHNOLOGY && step == AutoScanStep.RED_VIALS ->
+                        tabletTopBar(0)
+                    compactTabletLayout && kind == GameScreenKind.TECHNOLOGY && step == AutoScanStep.GREEN_VIALS ->
+                        tabletTopBar(1)
+                    else -> TopCounters.forField(requireNotNull(step.target).field, kind, width, height, pixels)
+                }
             else -> null
         } ?: return null
         if (step.isInventory) return GameUiProposal(box, .84f,
@@ -117,6 +136,76 @@ class GameUiGeometryDetector(private val width: Int, private val height: Int, pr
             if(numeric) box else null)
     }
 
+    /** Approximate crops are shown for review only and never sent to OCR. */
+    fun reviewRegion(step: AutoScanStep): PixelRegion? {
+        detect(step)?.let { return it.region }
+        if (!compactTabletLayout) return null
+        // These bounds are relative to the reference portrait tablet layout.
+        val bounds = when (screenKind()) {
+            GameScreenKind.HOME -> when (step) {
+                AutoScanStep.HAMMERS -> PixelRegion(148, 390, 206, 410)
+                else -> null
+            }
+            GameScreenKind.MOUNTS -> when (step) {
+                AutoScanStep.MOUNT_KEYS -> PixelRegion(148, 110, 210, 138)
+                AutoScanStep.MOUNT_COST -> PixelRegion(140, 315, 220, 356)
+                AutoScanStep.MOUNT_LIST -> PixelRegion(80, 137, 280, 313)
+                else -> null
+            }
+            GameScreenKind.SKILLS -> when (step) {
+                AutoScanStep.SKILL_TICKETS -> PixelRegion(2, 7, 58, 31)
+                AutoScanStep.SKILL_COST -> PixelRegion(140, 350, 220, 391)
+                else -> null
+            }
+            GameScreenKind.PETS -> when (step) {
+                AutoScanStep.SHELLS -> PixelRegion(2, 7, 58, 31)
+                AutoScanStep.PET_LIST -> PixelRegion(75, 31, 285, 225)
+                else -> null
+            }
+            GameScreenKind.TECHNOLOGY -> when (step) {
+                AutoScanStep.RED_VIALS -> PixelRegion(4, 6, 58, 27)
+                AutoScanStep.GREEN_VIALS -> PixelRegion(4, 29, 58, 50)
+                else -> null
+            }
+            else -> null
+        } ?: return null
+        return PixelRegion(bounds.left * width / 360, bounds.top * height / 480,
+            bounds.right * width / 360, bounds.bottom * height / 480)
+    }
+
+    private fun tabletWalletDigits(step: AutoScanStep): PixelRegion? {
+        val search = when (step) {
+            AutoScanStep.COINS -> PixelRegion(266, 11, 298, 24)
+            AutoScanStep.GEMS -> PixelRegion(331, 11, 350, 24)
+            AutoScanStep.SKILL_TICKETS -> PixelRegion(26, 11, 51, 24)
+            else -> return null
+        }
+        val box = PixelRegion(search.left * width / 360, search.top * height / 480,
+            search.right * width / 360, search.bottom * height / 480)
+        val pillColorCount = if (step == AutoScanStep.SKILL_TICKETS) count(box, ::gray) else count(box) { color ->
+            val r = channel(color, 16)
+            val g = channel(color, 8)
+            val b = channel(color, 0)
+            r <= 30 && g in 40..105 && b <= 74 && g >= b + 12 && g >= r + 18
+        }
+        if (pillColorCount < box.width * box.height * .20 || !whiteGlyphs(box)) return null
+        return clamp(PixelRegion(box.left - 1, box.top - 1, box.right + 1, box.bottom + 1))
+    }
+
+    private fun tabletTopBar(index: Int): PixelRegion? {
+        val bars = grays.filter { part ->
+            part.box.left < width * .08 && part.box.right <= width * .19 &&
+                part.box.width in (width * .08).toInt()..(width * .16).toInt() &&
+                part.box.height in (height * .012).toInt()..(height * .033).toInt() &&
+                part.box.bottom < height * .115 && part.box.width > part.box.height * 2
+        }.sortedBy { it.box.top }
+        val expectedCount = if (screenKind() == GameScreenKind.TECHNOLOGY) 2 else 1
+        if (bars.size != expectedCount) return null
+        val bar = bars[index].box
+        val padding = max(2, bar.height / 4)
+        return clamp(PixelRegion(bar.left, bar.top - padding, bar.right + padding, bar.bottom + padding))
+    }
+
     private fun mountViewport(): PixelRegion? {
         val panel = mountModal ?: return null
         val button = summonButtons.singleOrNull() ?: return null
@@ -125,7 +214,7 @@ class GameUiGeometryDetector(private val width: Int, private val height: Int, pr
         val top = max(header.bottom, (keys?.bottom ?: header.bottom) + 3)
         val bottom = button.box.top - max(5, (panel.height * .015).toInt())
         val box = PixelRegion(panel.left + inset, top, panel.right - inset, bottom)
-        return box.takeIf { it.width >= width * .75 && it.height >= it.width * .65 }
+        return box.takeIf { it.width >= width * (if (compactTabletLayout) .50 else .75) && it.height >= it.width * .65 }
     }
 
     private fun petsViewport(): PixelRegion? {
@@ -133,18 +222,20 @@ class GameUiGeometryDetector(private val width: Int, private val height: Int, pr
         if (selectedTab() != 1) return null
         val button = summonButtons.singleOrNull() ?: return null
         val equipment = darks.filter { part ->
-            part.box.width >= width * .70 && part.box.height in (height * .025).toInt()..(height * .105).toInt() &&
+            part.box.width >= width * (if (compactTabletLayout) .48 else .70) && part.box.height in (height * .025).toInt()..(height * .105).toInt() &&
                 part.box.top > height * .30 && part.box.bottom < button.box.top &&
                 part.box.bottom < strip.top && abs(part.x - width * .5) < width * .10
         }.singleOrNull() ?: return null
         val headers = grays.filter { part ->
-            part.box.top in (height * .035).toInt()..(height * .10).toInt() &&
-                part.box.bottom <= height * .13 && part.box.width in (width * .12).toInt()..(width * .30).toInt() &&
+            part.box.top in (height * (if (compactTabletLayout) .02 else .035)).toInt()..(height * .10).toInt() &&
+                part.box.bottom <= height * .13 && part.box.width in (width * (if (compactTabletLayout) .09 else .12)).toInt()..(width * .30).toInt() &&
                 part.box.height in (height * .012).toInt()..(height * .045).toInt()
         }
         val headerBottom = headers.maxOfOrNull { it.box.bottom } ?: return null
-        val top = headerBottom + max(5, (width * .055).toInt())
-        val side = (width * .035).toInt()
+        val top = headerBottom + max(5, (width * (if (compactTabletLayout) .025 else .055)).toInt())
+        val side = if (compactTabletLayout) {
+            max(0, (width - equipment.box.width) / 2 - (width * .025).toInt())
+        } else (width * .035).toInt()
         val bottom = equipment.box.top - max(4, (width * .012).toInt())
         return PixelRegion(side, top, width - side, bottom).takeIf { it.height >= it.width * .65 }
     }
@@ -171,7 +262,7 @@ class GameUiGeometryDetector(private val width: Int, private val height: Int, pr
     }
 
     private fun centralButton(button:Component)=button.x in width*.4..width*.6 && button.y in height*.45..height*.84 &&
-        button.box.width in (width*.25).toInt()..(width*.48).toInt() &&
+        button.box.width in (width * (if (compactTabletLayout) .17 else .25)).toInt()..(width*.48).toInt() &&
         button.box.height in (height*.04).toInt()..(height*.13).toInt() &&
         button.box.width.toDouble()/button.box.height in 1.5..4.0
 
@@ -179,7 +270,7 @@ class GameUiGeometryDetector(private val width: Int, private val height: Int, pr
         val x = close ?: return null
         if (tabs != null) return null
         return components(::white).filter { panel ->
-            panel.box.width >= width * .75 && panel.box.height >= height * .35 &&
+            panel.box.width >= width * (if (compactTabletLayout) .50 else .75) && panel.box.height >= height * .35 &&
                 panel.box.top in (height * .12).toInt()..(height * .40).toInt() &&
                 abs(panel.x - width * .5) <= width * .10 &&
                 abs(panel.box.bottom - (x.top + x.bottom) * .5) <= height * .08
@@ -228,7 +319,7 @@ class GameUiGeometryDetector(private val width: Int, private val height: Int, pr
     private fun summonZone(): PixelRegion? {
         tabs?.let { strip ->
             val bounds = when (selectedTab()) {
-                0 -> (strip.top - height * .20).toInt() to strip.top - 2
+                0 -> (strip.top - height * (if (compactTabletLayout) .12 else .20)).toInt() to strip.top - 2
                 1 -> (strip.top - height * .35).toInt() to (strip.top - height * .17).toInt()
                 else -> return null
             }
@@ -260,6 +351,10 @@ class GameUiGeometryDetector(private val width: Int, private val height: Int, pr
             val digits = PixelRegion(max(icon.box.right + 2, (button.box.left + button.box.width * .40).toInt()),
                 rowTop, button.box.right - 3, button.box.bottom - 1)
             if (digits.width < button.box.width * .30 || !numericGlyphs(digits)) return@mapNotNull null
+            if (compactTabletLayout) {
+                return@mapNotNull clamp(PixelRegion(button.box.left, button.box.top, button.box.right, button.box.bottom))
+            }
+            if (allowTabletAspect) return@mapNotNull clamp(digits)
             val inset = max(2, (button.box.width * .04).toInt())
             val top = max((button.box.top + button.box.height * .30).toInt(),
                 min(rowTop, icon.box.top) - max(4, (button.box.height * .15).toInt()))
@@ -314,6 +409,35 @@ class GameUiGeometryDetector(private val width: Int, private val height: Int, pr
                 max(right,anvil?.box?.right?.minus(pad) ?: right)+2,
                 max(bottom,anvil?.box?.bottom ?: bottom)+2))
         }.singleOrNull()
+    }
+
+    private fun tabletHammerCounter(): PixelRegion? {
+        if (!allowTabletAspect || height >= width * 1.5) return null
+        // On iPad the narrow Forge button is beside the anvil, slightly above its numeric base.
+        val forge = homeForgeButtons().filter { button ->
+            button.box.left in (width * .54).toInt()..(width * .66).toInt() &&
+                button.y in height * .74..height * .86 &&
+                button.box.width in (width * .075).toInt()..(width * .15).toInt() &&
+                button.box.height >= height * .023
+        }.maxByOrNull { it.area } ?: return null
+        val button = forge.box
+        val bases = grays.filter { base ->
+            val box = base.box
+            box.width in (button.width * .65).toInt()..(button.width * 1.75).toInt() &&
+                box.height in (button.height * .30).toInt()..(button.height * 1.10).toInt() &&
+                box.width >= box.height * 2.5 &&
+                base.area >= box.width * box.height * .45 &&
+                (button.left - box.right).toDouble() in -button.width * .20..button.width * .65 &&
+                base.y - forge.y in button.height * .18..button.height * 1.4
+        }.mapNotNull { base ->
+            val box = base.box
+            val digits = clamp(PixelRegion(
+                box.left + (box.width * .34).toInt(), box.top - 1,
+                box.right - (box.width * .11).toInt(), box.bottom + 1
+            ))
+            digits.takeIf(::whiteGlyphs)
+        }
+        return bases.singleOrNull()
     }
 
     private fun potionButton(): PixelRegion? {

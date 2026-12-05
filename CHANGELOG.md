@@ -1,5 +1,15 @@
 # Change log
 
+## 1.7.8 (75) — Google Play test (2026-12-05, tutorial, startup screens, management-only features)
+
+- Before every scan (resources, battle setup and simulator, war list, brawl, ranking, research) the app waits while the game shows "Łączenie…" / "Connecting…" and closes popups such as "Nagroda offline" with their red X.
+- Clan research, the brawl and the battle simulator are shown only to clan management; members' battle setup skips the research and war-list setup.
+- Tutorial: continues on the first results (check the data, scroll down, send to the bot), "Pomiń cały samouczek" no longer leaves the goodbye card stuck, the pairing step reacts at once when the dialog is closed without a code or the code is wrong, accessibility is not asked for again when it is already on.
+- Botysław over the game says only help for the current overlay step, appears semi-transparent with a pop-up animation, does not repeat lines until a pool is used up, and greets only at app start after the supporters screen.
+- Results screen has a "Wróć" button at the bottom; "Zatrzymaj nakładkę" stays on Options and is greyed out when no overlay runs.
+- Setup clips play at 1.5× instead of 4×; the app is locked to portrait.
+- Admin mode needs exactly five taps on the Help title twice, is cleared at every app start, and offers "Wyczyść aplikację, zresetuj samouczek i rozpocznij jako członek".
+- Demo mode is hidden: entering the pairing code `demo` in "Połącz z Discordem" starts it (for Google Play review). Nothing is sent to the server or Discord; "Odłącz od Discorda" ends it.
 
 ## 1.7.7 (74) — Google Play (2026-11-30)
 

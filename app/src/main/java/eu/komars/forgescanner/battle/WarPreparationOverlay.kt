@@ -37,6 +37,8 @@ class WarPreparationOverlay(private val context:Context) {
  private val fullWorker=java.util.concurrent.Executors.newSingleThreadExecutor()
  private var fullCancel=java.util.concurrent.atomic.AtomicBoolean(false)
  private var fullMode=false;private var fullComputing=false
+ /** Nothing is read, proposed or selected now: Botysław may appear over the game (user request 2026-12-05). */
+ val idle get() = !active && selector==null && !fullComputing
  private var fullResult:JSONObject?=null
  private var fullSide=false;private var fullTarget:String?=null
  private var fullProcessed=mutableSetOf<String>()
@@ -111,7 +113,21 @@ class WarPreparationOverlay(private val context:Context) {
  private var ourExpected=0;private var enemyExpected=0
  private var uploadRequestId:String?=null
  private var active=false
-  set(value) {field=value;app.setScannerBusy("war",value && selector==null && !fullComputing)}
+  set(value) {field=value;if(value)lastFailure=null;app.setScannerBusy("war",value && selector==null && !fullComputing)}
+ /** Reason of the last failure, until the next run starts (for Botysław's help). */
+ private var lastFailure:String?=null
+ /** What Botysław says over the game in this panel's current state (user request 2026-12-05); empty when hidden or busy. */
+ fun helpLines():List<String> {
+  if(panel==null||!idle)return emptyList()
+  val mode=when{techMode->"Badania klanu";rankingMode->"Ranking klanu";brawlMode->"Symulacja bitki";fullMode->"Lista wojenna";else->"Przygotowanie wojenne"}
+  val failure=lastFailure
+  return when {
+   failure!=null->listOf("Nie udało się: $failure","Dotknij „Kontynuuj”, a wrócę do tego miejsca. Pole w złym miejscu poprawisz w menu panelu.")
+   paused->listOf("$mode: odczyt wstrzymany. Wróć do gry i dotknij „Wznów”.")
+   else->listOfNotNull(status?.text?.toString()?.takeIf {it.isNotBlank()}?.let {"$mode: $it"},
+    "Gdy widzisz „NIE DOTYKAJ”, poczekaj chwilę. STOP zatrzymuje mnie w każdej chwili.")
+  }
+ }
  ;private var generation=0;private var width=0;private var height=0;private var session:GestureSession?=null
  private val proposals=mutableMapOf<String,Rect>()
  private val screenFlow=eu.komars.forgescanner.model.GameNavigationGraph.Cursor()
@@ -191,6 +207,7 @@ class WarPreparationOverlay(private val context:Context) {
   stop()
  }
  private fun fail(text:String,manual:(()->Unit)?=null) {
+  lastFailure=text
   restoreFullPanel()
   if(fullMode||techMode){fullStore.log("failure",JSONObject().put("stage",stage).put("target",fullTarget?:JSONObject.NULL).put("reason",text));if(stage==6&&fullStore.state()!=null)retryStep={resumeFullWork()}}
   runCatching {app.logs.flush(force=true)} // after the failure event is written
@@ -343,7 +360,32 @@ class WarPreparationOverlay(private val context:Context) {
   if(savedOnly){val saved=savedRankingRoster();if(saved==null)fail("Brak zapisanej listy klanu. Zeskanuj nasz klan.")else {ownClan=saved.first;computeRanking(saved.second)};return}
   if(roster && !testMode && !brawlMode) app.mobile.warStatus { result -> if(active && g==generation) result.fold({ val st=JSONObject(it);canOverrideList=st.optBoolean("can_override");if(st.optBoolean("locked")&&!canOverrideList) fail("Lista na tę wojnę została już utworzona. Nie nadpisujemy jej.") else readyToBegin() },{fail(it.message?:"Nie udało się sprawdzić blokady serwera.")}) } else readyToBegin()
  }
- private fun readyToBegin() {if(fullMode&&fullStore.state()!=null){resumeFullWork();return};if(rankingMode){beginRanking();return};if(techMode){step(0,"Badania klanu");say("Przygotowuję odczyt badań klanu — nie dotykaj ekranu.");later(500){begin()};return}; step(0,"Przygotowanie badań");say("Dane postaci zapisane. Przygotowuję odczyt badań — nie dotykaj ekranu.");later(500) {begin()} }
+ /** The game just opened: wait for "Łączenie…" and close popups like "Nagroda offline" first (user request 2026-12-05). */
+ private fun readyToBegin() {
+  val g=generation
+  eu.komars.forgescanner.automation.StartupScreenGuard(
+   frame={next -> frame(next=next)},
+   tap={x,y,next -> tapStartupClose(x,y,next)},
+   say={say(it)},
+   alive={active&&g==generation},
+   fail={fail(it)},
+   log={fullStore.log("startup-screen",JSONObject().put("found",it))},
+  ).run {startAfterGameReady()}
+ }
+ private fun tapStartupClose(x:Float,y:Float,next:()->Unit) {
+  val g=generation
+  GestureConnection.requestArm(width,height) {r ->
+   if(!active||g!=generation)return@requestArm
+   session=r.getOrNull()
+   if(session==null){fail(r.exceptionOrNull()?.message?:"Włącz dostępność i ponów.");return@requestArm}
+   away(Rect(x.toInt()-12,y.toInt()-12,x.toInt()+12,y.toInt()+12)) {
+    GestureConnection.tap(requireNotNull(session),x,y) {result ->
+     if(active&&g==generation){shield.hide();result.fold({next()},{fail(it.message?:"Nie udało się zamknąć okienka gry.")})}
+    }
+   }
+  }
+ }
+ private fun startAfterGameReady() {if(fullMode&&fullStore.state()!=null){resumeFullWork();return};if(rankingMode){beginRanking();return};if(techMode){step(0,"Badania klanu");say("Przygotowuję odczyt badań klanu — nie dotykaj ekranu.");later(500){begin()};return}; step(0,"Przygotowanie badań");say("Dane postaci zapisane. Przygotowuję odczyt badań — nie dotykaj ekranu.");later(500) {begin()} }
  private fun frame(fresh:Boolean=true,next:(Bitmap)->Unit) {
   val g=generation
   val request: (eu.komars.forgescanner.capture.FrameCallback)->Unit=if(fresh) CaptureConnection::requestSettledFrame else CaptureConnection::requestFrame

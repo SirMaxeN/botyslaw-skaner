@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
 import android.widget.*
+import android.view.View
 import eu.komars.forgescanner.ScannerApplication
 import eu.komars.forgescanner.MainActivity
 import eu.komars.forgescanner.automation.GestureConnection
@@ -42,6 +43,7 @@ class BattleActivity: Activity() {
     }
     override fun onCreate(state:Bundle?) {
         super.onCreate(state)
+        if(!app.requirePairing(this)) return
         pending=state?.getString("pending"); requested=state?.getBoolean("requested") ?: false
         app.battleMode=true
         app.overlay.hide(); app.autoOverlay.hide()
@@ -52,7 +54,9 @@ class BattleActivity: Activity() {
         super.onDestroy()
     }
     override fun onStart() { super.onStart(); CaptureConnection.addStateListener(listener) }
-    override fun onResume() { super.onResume(); home(); (application as eu.komars.forgescanner.ScannerApplication).logs.flush() }
+    override fun onResume() {
+        super.onResume(); home(); (application as eu.komars.forgescanner.ScannerApplication).logs.flush()
+    }
     override fun onStop() { CaptureConnection.removeStateListener(listener); super.onStop() }
     override fun onSaveInstanceState(out:Bundle) { out.putString("pending",pending); out.putBoolean("requested",requested); super.onSaveInstanceState(out) }
     override fun onNewIntent(intent:Intent) {
@@ -105,17 +109,25 @@ class BattleActivity: Activity() {
         label("Przygotuj postać i sprawdź szanse w starciu",16)
         label("Odczyt ekranu gry",16)
         label("Po zgodzie Androida analizujemy obraz Forge Master na telefonie. Obrazy nie trafiają do serwera. STOP lub Wróć do aplikacji kończy udostępnianie.",13)
-        if(!app.battleOverlay.isConfigured()) button("Konfiguracja",primary=true) { prepare("setup") }
+        body.getChildAt(body.childCount-1).tag=eu.komars.forgescanner.ui.tutorial.FeatureGuides.BATTLE_CAPTURE
+        if(!app.battleOverlay.isConfigured()) button("Konfiguracja",primary=true) { eu.komars.forgescanner.ui.tutorial.FeatureGuides.guard(this,eu.komars.forgescanner.ui.tutorial.FeatureGuides.BATTLE_SETUP_GUIDE) { prepare("setup") } }.tag=eu.komars.forgescanner.ui.tutorial.FeatureGuides.BATTLE_SETUP
         else {
-            button("Symulator walki",primary=true) { prepare("menu") }
+            button("Symulator walki",primary=true) { eu.komars.forgescanner.ui.tutorial.FeatureGuides.guard(this,eu.komars.forgescanner.ui.tutorial.FeatureGuides.SIMULATOR) { prepare("menu") } }.tag=eu.komars.forgescanner.ui.tutorial.FeatureGuides.BATTLE_SIM
         }
         val open=WarPreparationModel.day()!=null
         if(app.battleOverlay.isConfigured()) {
             var status:JSONObject?=null
-            val listButton=button("Odczyt listy wojennej",enabled=app.mobile.paired) { confirmWarList(status) }
-            button("Symulacja bitki",enabled=app.mobile.paired) { prepare("war-brawl") }
-            val rankingButton=button("Odczyt rankingu klanu",enabled=app.mobile.paired) { confirmRanking(status) }
+            // War lists are management only: the button appears once Discord confirms the role (read live on every visit).
+            val listButton=button("Odczyt listy wojennej",enabled=app.mobile.paired) { eu.komars.forgescanner.ui.tutorial.FeatureGuides.guard(this,eu.komars.forgescanner.ui.tutorial.FeatureGuides.WAR_LIST) { confirmWarList(status) } }.apply {visibility=View.GONE;tag=eu.komars.forgescanner.ui.tutorial.FeatureGuides.BATTLE_WAR}
+            // The brawl simulation is management only too (user decision 2026-12-05): shown from the role Discord last
+            // reported, then updated with the live check below.
+            val brawlButton=button("Symulacja bitki",enabled=app.mobile.paired) { eu.komars.forgescanner.ui.tutorial.FeatureGuides.guard(this,eu.komars.forgescanner.ui.tutorial.FeatureGuides.BRAWL) { prepare("war-brawl") } }.apply {
+                tag=eu.komars.forgescanner.ui.tutorial.FeatureGuides.BATTLE_BRAWL
+                visibility=if(eu.komars.forgescanner.AdminMode.manager(this@BattleActivity,app.mobile.manager)) View.VISIBLE else View.GONE
+            }
+            val rankingButton=button("Odczyt rankingu klanu",enabled=app.mobile.paired) { eu.komars.forgescanner.ui.tutorial.FeatureGuides.guard(this,eu.komars.forgescanner.ui.tutorial.FeatureGuides.RANKING) { confirmRanking(status) } }.apply {tag=eu.komars.forgescanner.ui.tutorial.FeatureGuides.BATTLE_RANKING}
             label(if(open) "Niedziela: odczytam też bonusy rywala. Listę na tę wojnę można utworzyć tylko raz." else "Poza niedzielą rywal dostaje takie same bonusy jak nasz klan. Odczyt można powtarzać; lista znika po resecie tygodnia.",13)
+            val listNote=body.getChildAt(body.childCount-1).apply {visibility=View.GONE}
             val discord=TextView(this).apply {textSize=13f;setTextColor(Style.MUTED);setLineSpacing(dp(3).toFloat(),1f);setPadding(0,dp(6),0,dp(6))}
             if(app.mobile.paired) {
                 body.addView(discord)
@@ -126,6 +138,11 @@ class BattleActivity: Activity() {
                     listButton.isEnabled=true;rankingButton.isEnabled=true
                     result.fold({
                         val s=JSONObject(it);status=s
+                        app.mobile.rememberManager(s.optBoolean("manager",s.optBoolean("can_override")))
+                        val manager=eu.komars.forgescanner.AdminMode.manager(this,s.optBoolean("manager",s.optBoolean("can_override")))
+                        listButton.visibility=if(manager) View.VISIBLE else View.GONE
+                        brawlButton.visibility=listButton.visibility
+                        listNote.visibility=listButton.visibility
                         val locked=open&&s.optBoolean("locked")&&!s.optBoolean("can_override")
                         listButton.isEnabled=!locked
                         listButton.text=if(locked) "Lista na tę wojnę już utworzona" else if(open&&s.optBoolean("locked")) "Odczyt listy wojennej (zarząd: aktualizacja)" else "Odczyt listy wojennej"
@@ -140,6 +157,7 @@ class BattleActivity: Activity() {
         if(!app.mobile.paired) label("Lista wojenna i ranking wymagają połączenia z Discordem w menu głównym.",13)
         button("Menu główne") { app.closeScanner();startActivity(Intent(this,eu.komars.forgescanner.HomeActivity::class.java)) }
         eu.komars.forgescanner.ui.SupportFooter.add(this,body)
+        eu.komars.forgescanner.ui.tutorial.FeatureGuides.showScreenTour(this,eu.komars.forgescanner.ui.tutorial.FeatureGuides.BATTLES)
     }
     /** Main menu → "Badania klanu": scans the clan research tree (same route as the war list) and sends it to Discord. */
     private fun research() {

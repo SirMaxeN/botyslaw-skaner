@@ -36,7 +36,20 @@ object ScannerAppearance {
         Color.rgb(92,225,189),Color.rgb(255,145,166),Color.rgb(255,170,103),Color.rgb(150,157,255),
         Color.rgb(155,225,113),Color.rgb(230,209,106),Color.rgb(255,173,189),Color.rgb(229,154,247),Color.rgb(238,139,109))
     fun stepColor(index:Int)=STEP_COLORS[index.coerceIn(0,STEP_COLORS.lastIndex)]
+    /** Tutorial: the dimmed layer around the spotlight hole, and the mascot's light speech bubble. */
+    val TUTORIAL_DIM=Color.argb(196,4,6,12)
+    val BUBBLE=FOREGROUND
+    val ON_BUBBLE=BACKGROUND
+    val ON_BUBBLE_MUTED=Color.rgb(75,91,114); val CODE_BACKGROUND=Color.rgb(214,222,233); val ON_BUBBLE_WARNING=Color.rgb(166,84,0)
+    fun speechBubble(context:Context)=GradientDrawable().apply {
+        setColor(BUBBLE);cornerRadii=floatArrayOf(4f,4f,18f,18f,18f,18f,18f,18f).map {it*context.resources.displayMetrics.density}.toFloatArray()
+    }
 
+    /** Checkbox on dark surfaces (tutorial "Wiem już wszystko"). */
+    fun checkBox(context:Context,label:String)=android.widget.CheckBox(context).apply {
+        text=label;textSize=14f;setTextColor(FOREGROUND)
+        buttonTintList=android.content.res.ColorStateList.valueOf(ACCENT)
+    }
     fun dp(context:Context,value:Int)=(value*context.resources.displayMetrics.density+.5f).toInt()
     fun rounded(context:Context,color:Int,radius:Int,stroke:Int)=GradientDrawable().apply {
         setColor(color);cornerRadius=dp(context,radius).toFloat();setStroke(dp(context,1),stroke)

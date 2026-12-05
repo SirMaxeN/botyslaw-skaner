@@ -48,7 +48,6 @@ class ScannerSmokeInstrumentation : Instrumentation() {
     private var fullWarOnly = false
     private var warChromeOnly = false
     private var rosterFixture = false
-    private var demoOnly = false
     private var uiOnly = false
     private var hammerExpected: Long? = null
     override fun onCreate(arguments: Bundle?) {
@@ -61,7 +60,6 @@ class ScannerSmokeInstrumentation : Instrumentation() {
         fullWarOnly = arguments?.getString("fullWarOnly") == "true"
         warChromeOnly = arguments?.getString("warChromeOnly") == "true"
         rosterFixture = arguments?.getString("rosterFixture") == "true"
-        demoOnly = arguments?.getString("demoOnly") == "true"
         uiOnly = arguments?.getString("uiOnly") == "true"
         hammerExpected = arguments?.getString("hammerExpected")?.toLongOrNull()
         start()
@@ -94,12 +92,10 @@ class ScannerSmokeInstrumentation : Instrumentation() {
                 results.putString("status", "passed"); results.putInt("checks", 3)
                 finish(Activity.RESULT_OK, results); return
             }
-            val demoSummary = verifyDemoCannotSend()
-            if (demoOnly) { results.putString("status","passed");results.putString("summary",demoSummary);finish(Activity.RESULT_OK,results);return }
             if (uiOnly) {
                 val navigation = verifyPermissionFirstNavigation()
                 val hammer = verifyHammerBurst()
-                results.putString("summary", "$demoSummary; $navigation; $hammer")
+                results.putString("summary", "$navigation; $hammer")
                 results.putInt("checks", 3)
                 results.putString("status", "passed")
                 finish(Activity.RESULT_OK, results); return
@@ -119,7 +115,7 @@ class ScannerSmokeInstrumentation : Instrumentation() {
             val firstPassSummary = verifyFirstMountPass()
             val disconnectSummary = verifyImmediateDisconnect()
             val hammerSummary = verifyWideHammerScreenshot()
-            results.putString("summary", "$demoSummary; $ocrSummary; $gridSummary; $navigationSummary; $clipboardSummary; $syncSummary; $recordingSummary; $shortListSummary; $pairedCounterSummary; $fittedGridSummary; $dragSummary; $chromeSummary; $restartSummary; $firstPassSummary; $disconnectSummary; $hammerSummary")
+            results.putString("summary", "$ocrSummary; $gridSummary; $navigationSummary; $clipboardSummary; $syncSummary; $recordingSummary; $shortListSummary; $pairedCounterSummary; $fittedGridSummary; $dragSummary; $chromeSummary; $restartSummary; $firstPassSummary; $disconnectSummary; $hammerSummary")
             results.putInt("checks", 16)
             results.putString("status", "passed")
             finish(Activity.RESULT_OK, results)
@@ -279,7 +275,7 @@ class ScannerSmokeInstrumentation : Instrumentation() {
     private fun verifyWarChrome():String {
         onMain {
             var stopped=false;var boundary=false
-            val chrome=eu.komars.forgescanner.ui.WarOverlayChrome(targetContext,{stopped=true},{boundary=true},{})
+            val chrome=eu.komars.forgescanner.ui.WarOverlayChrome(targetContext,{stopped=true},{boundary=true},interaction={})
             val status=android.widget.TextView(targetContext).apply {text=(1..80).joinToString("\n") {"Wiersz $it"}}
             chrome.content.addView(status);chrome.content.addView(chrome.recovery)
             fun button(label:String)=descendants(chrome.root).single {it.contentDescription==label}
@@ -428,36 +424,6 @@ class ScannerSmokeInstrumentation : Instrumentation() {
             check(result.requiresConfirmation || result.candidates.single().value == 3888L) { "A conflicting value was auto-accepted" }
             return "Hammer burst used three source frames and contrast variants, retained 3888 and released bitmaps"
         } finally { onMain { ocr.close(); owned.filterNot { it.isRecycled }.forEach { it.recycle() } } }
-    }
-    private fun verifyDemoCannotSend(): String {
-        val calls = java.util.concurrent.atomic.AtomicInteger()
-        val client = MobileSyncClient(targetContext, demoMode = { true }, testTransport = { _, _, _ ->
-            calls.incrementAndGet(); error("Demo must never reach transport")
-        })
-        val latch = CountDownLatch(2)
-        client.pair("ANYCODE") { check(it.isSuccess && it.getOrThrow().contains("DEMO")); latch.countDown() }
-        client.send(ResourceField.entries.associateWith { if (it.isCost) 50L else 100L }) {
-            check(it.isSuccess && it.getOrThrow().contains("DEMO")); latch.countDown()
-        }
-        check(latch.await(5, TimeUnit.SECONDS)); check(calls.get() == 0)
-        val activity = launchActivity(review = false)
-        val app = activity.application as ScannerApplication
-        val previous = onMain { app.session.snapshot() }
-        onMain {
-            app.setDemo(true)
-            check(app.session.snapshot().value(ResourceField.HAMMERS) == 11026L && app.mobile.name!!.contains("DEMO"))
-            activity.javaClass.getDeclaredMethod("refreshConnectionScreen").apply { isAccessible=true }.invoke(activity)
-        }
-        waitForIdleSync(); uiAutomation.waitForIdle(250, 5000)
-        onMain { saveViewPreview(activity, "demo-home.png"); activity.javaClass.getDeclaredMethod("showReview").apply { isAccessible=true }.invoke(activity) }
-        waitForIdleSync(); uiAutomation.waitForIdle(250, 5000)
-        onMain {
-            saveViewPreview(activity, "demo-results.png")
-            app.setDemo(false)
-            check(app.session.snapshot().values == previous.values)
-            activity.javaClass.getDeclaredMethod("refreshConnectionScreen").apply { isAccessible=true }.invoke(activity)
-        }
-        return "demo pair/send never invoke transport; sample session restores real data"
     }
 
     private fun saveViewPreview(activity: Activity, name: String) {
@@ -853,20 +819,10 @@ class ScannerSmokeInstrumentation : Instrumentation() {
             "Permission screen unexpectedly includes resource inputs"
         }
         onMain {
-            check(permissionActivity.findViewById<Button>(MainActivity.ID_DEMO) == null) { "Demo must not be on the permission screen" }
             permissionActivity.findViewById<Button>(MainActivity.ID_OPTIONS).performClick()
-            checkNotNull(permissionActivity.findViewById<Button>(MainActivity.ID_DEMO)) { "Demo must be available in Options before overlay permission" }
             permissionActivity.findViewById<Button>(MainActivity.ID_HELP).performClick()
             check(descendants(permissionActivity.window.decorView).filterIsInstance<android.widget.TextView>().any { it.text.toString() == "Pomoc" }) { "Help must be a readable page" }
             permissionActivity.findViewById<Button>(MainActivity.ID_BACK).performClick()
-            val app = permissionActivity.application as ScannerApplication
-            val previous = app.session.snapshot().values
-            permissionActivity.findViewById<Button>(MainActivity.ID_DEMO).performClick()
-            check(app.demo && permissionActivity.findViewById<EditText>(MainActivity.FIELD_ID_BASE) != null) { "Options must open demo results without overlay consent" }
-            permissionActivity.findViewById<Button>(MainActivity.ID_BACK).performClick()
-            permissionActivity.findViewById<Button>(MainActivity.ID_OPTIONS).performClick()
-            permissionActivity.findViewById<Button>(MainActivity.ID_DEMO).performClick()
-            check(!app.demo && app.session.snapshot().values == previous) { "Leaving demo must restore real results" }
         }
         onMain { permissionActivity.finish() }
         waitForIdleSync()
@@ -882,11 +838,11 @@ class ScannerSmokeInstrumentation : Instrumentation() {
         check(onMain { descendants(homeActivity.window.decorView).none { it is EditText } }) {
             "Home must not include the seven-field review form"
         }
-        check(onMain { homeActivity.findViewById<Button>(MainActivity.ID_DEMO) == null &&
-            homeActivity.findViewById<android.widget.TextView>(MainActivity.ID_CAPTURE_DISCLOSURE)?.text?.contains("Obrazy") == true }) {
-            "Home must keep capture disclosure before Start and move demo to Options"
+        check(onMain { homeActivity.findViewById<android.widget.TextView>(MainActivity.ID_CAPTURE_DISCLOSURE)?.text?.contains("Obrazy") == true }) {
+            "Home must keep capture disclosure before Start"
         }
-        onMain { homeActivity.findViewById<Button>(MainActivity.ID_RESULTS).performClick() }
+        // "Wyniki" is disabled until a scan exists; open the review directly.
+        onMain { homeActivity.javaClass.getDeclaredMethod("showReview").apply { isAccessible = true }.invoke(homeActivity) }
         val draftValue = "9,88k"
         onMain {
             val ticketInput = homeActivity.findViewById<EditText>(MainActivity.FIELD_ID_BASE + ResourceField.TICKETS.ordinal)
@@ -897,7 +853,8 @@ class ScannerSmokeInstrumentation : Instrumentation() {
         check(onMain { descendants(homeActivity.window.decorView).none { it is EditText } }) {
             "Review back action did not restore the simple home screen"
         }
-        onMain { homeActivity.findViewById<Button>(MainActivity.ID_RESULTS).performClick() }
+        // "Wyniki" is disabled until a scan exists; open the review directly.
+        onMain { homeActivity.javaClass.getDeclaredMethod("showReview").apply { isAccessible = true }.invoke(homeActivity) }
         check(onMain {
             homeActivity.findViewById<EditText>(MainActivity.FIELD_ID_BASE + ResourceField.TICKETS.ordinal).text.toString() == draftValue
         }) { "Returning to the review form lost an unfinished value" }

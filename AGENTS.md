@@ -18,3 +18,7 @@ The app and every overlay must look like one product. Home screens, setup/calibr
 ## Graphics and assets (user instruction, 6 November 2026)
 
 When a screen, overlay, icon, header or store listing needs new artwork, generate new dedicated assets for it (image generation is allowed) in the shared visual style. Do not reuse unrelated existing images or game screenshots as decoration, and never commit user screenshots or private fixtures as app assets.
+
+## Tutorial pictures and clips (user decision, 5 December 2026)
+
+Exception to the rule above, asked for by the user: the in-app tutorial may show the user's own screenshots and screen recordings — cropped Discord command picker and Android settings screenshots (`res/drawable-nodpi/tutorial_*.png`) and short silent clips of setup, reading and battles with the overlay (`res/raw/guide_*.mp4`, cut from `local-artifacts/*.mp4` with the bundled ffmpeg). Before adding one, check it for personal data: no real names, settings or account screens, no clan chat. Keep clips short (sped up, 360 px wide, under ~1 MB each).

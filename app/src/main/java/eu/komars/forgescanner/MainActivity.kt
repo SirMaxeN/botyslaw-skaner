@@ -69,6 +69,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Options stay open without Discord (help, tutorial reset); every scanner screen needs the clan connection.
+        if (!intent.getBooleanExtra("options", false) && savedInstanceState?.getBoolean("optionsFromHome") != true && !scanner.requirePairing(this)) return
         window.statusBarColor = BACKGROUND
         window.navigationBarColor = BACKGROUND
         restoreDraft(savedInstanceState)
@@ -134,7 +136,10 @@ class MainActivity : Activity() {
         }
     }
 
+    /** The help screen is shown: leaving it completes a step of the hidden admin unlock. */
+    private var helpOnScreen = false
     private fun renderScreen() {
+        if (helpOnScreen) { helpOnScreen = false; if (AdminMode.helpClosed(this)) toast("Tryb admina włączony. Znajdziesz go w Opcjach.") }
         // Review never needs screen capture. Preserve readings and pairing, but release
         // projection, gestures and both overlays even when review is opened/restored directly.
         if (requestedScreen == Screen.RESULTS) {
@@ -150,7 +155,7 @@ class MainActivity : Activity() {
             currentScreen = null
         }
         renderedSessionStart = sessionStart
-        val needsOverlay = requestedScreen == Screen.HOME || (requestedScreen == Screen.RESULTS && !scanner.demo)
+        val needsOverlay = requestedScreen == Screen.HOME || requestedScreen == Screen.RESULTS
         val desired = if (needsOverlay && !Settings.canDrawOverlays(this)) Screen.PERMISSION else requestedScreen
         if (currentScreen != desired) {
             rememberDraft()
@@ -158,6 +163,7 @@ class MainActivity : Activity() {
             fieldNotes.clear()
             startButton = null
             manualStartButton = null
+            resultsButton = null
             captureStatus = null
             currentScreen = desired
             val content = createPage()
@@ -170,7 +176,18 @@ class MainActivity : Activity() {
             }
         }
         renderSnapshot()
+        updateResultsButton()
         renderCaptureState(CaptureConnection.state, CaptureConnection.detail)
+    }
+
+    private var resultsButton: android.widget.Button? = null
+
+    /** Results open only once there is a scan to check (user decision 2026-12-05). */
+    private fun updateResultsButton() {
+        val button = resultsButton ?: return
+        val has = scanner.session.snapshot().values.isNotEmpty()
+        button.isEnabled = has; button.alpha = if (has) 1f else .5f
+        button.text = if (has) "Wyniki" else "Wyniki (najpierw zrób skan)"
     }
 
     private fun createPage(): LinearLayout {
@@ -208,7 +225,6 @@ class MainActivity : Activity() {
     }
 
     private fun addConnectionCard(content: LinearLayout) {
-        if (scanner.demo) content.addView(text("DEMO — dane nie są wysyłane", 17, ACCENT, bold = true).withTop(12))
         content.addView(text(if (scanner.mobile.paired) "✓ Połączono: ${scanner.mobile.name}" else "Połącz z Discordem", 17, SUCCESS, bold = true).withTop(20))
         content.addView(text(if (scanner.mobile.paired) "Gotowe do wysyłania zatwierdzonych skanów." else "Połącz konto, aby wysyłać zasoby prosto do bota.", 13, MUTED).withTop(5))
         if (!scanner.mobile.paired) content.addView(action("Połącz z Discordem", 0x00f10011, primary = true) { pairPhone() }.withTop(10))
@@ -222,35 +238,46 @@ class MainActivity : Activity() {
         content.addView(text("Skaner zasobów", 28, FOREGROUND, bold = true))
         content.addView(text("Zatwierdź pola przy pierwszej konfiguracji. Kolejne skany korzystają z zapisanych ustawień.", 16, MUTED).withTop(14))
         content.addView(text("Odczyt ekranu gry", 15, FOREGROUND, bold = true).withTop(22))
-        content.addView(text("Po uruchomieniu i zgodzie Androida skaner odczytuje wybrany ekran, aby policzyć zasoby. Wybierz wyłącznie grę. Obrazy są analizowane na telefonie i nie trafiają do serwera. Odczyt zakończysz krzyżykiem nakładki lub w powiadomieniu Androida. Do bota wysyłasz tylko sprawdzone liczby przyciskiem Wyślij.", 13, MUTED).apply { id = ID_CAPTURE_DISCLOSURE }.withTop(7))
-        startButton = action("Automatyczny odczyt", ID_START_AUTOMATIC, primary = true) { startAutomaticMode() }
+        content.addView(text("Po uruchomieniu i zgodzie Androida skaner odczytuje wybrany ekran, aby policzyć zasoby. Wybierz wyłącznie grę. Obrazy są analizowane na telefonie i nie trafiają do serwera. Odczyt zakończysz krzyżykiem nakładki lub w powiadomieniu Androida. Do bota wysyłasz tylko sprawdzone liczby przyciskiem Wyślij.", 13, MUTED).apply { id = ID_CAPTURE_DISCLOSURE; tag = eu.komars.forgescanner.ui.tutorial.FeatureGuides.RES_CAPTURE }.withTop(7))
+        startButton = action("Automatyczny odczyt", ID_START_AUTOMATIC, primary = true) {
+            eu.komars.forgescanner.ui.tutorial.FeatureGuides.guard(this, eu.komars.forgescanner.ui.tutorial.FeatureGuides.AUTO_SCAN) { startAutomaticMode() }
+        }.apply { tag = eu.komars.forgescanner.ui.tutorial.FeatureGuides.RES_AUTO }
         content.addView(startButton!!.withTop(28))
         manualStartButton = action("Manualny odczyt", ID_START_OVERLAY) {
-            scanner.automaticMode = false
-            scanner.autoOverlay.hide()
-            startPermissionFlow()
-        }
+            eu.komars.forgescanner.ui.tutorial.FeatureGuides.guard(this, eu.komars.forgescanner.ui.tutorial.FeatureGuides.MANUAL_SCAN) {
+                scanner.automaticMode = false
+                scanner.autoOverlay.hide()
+                startPermissionFlow()
+            }
+        }.apply { tag = eu.komars.forgescanner.ui.tutorial.FeatureGuides.RES_MANUAL }
         content.addView(manualStartButton!!.withTop(10))
-        content.addView(action("Wyniki", ID_RESULTS) { showReview() }.withTop(12))
+        resultsButton = action("Wyniki", ID_RESULTS) { eu.komars.forgescanner.ui.tutorial.FeatureGuides.guard(this, eu.komars.forgescanner.ui.tutorial.FeatureGuides.RESULTS) { showReview() } }.apply { tag = eu.komars.forgescanner.ui.tutorial.FeatureGuides.RES_RESULTS }
+        content.addView(resultsButton!!.withTop(12))
+        updateResultsButton()
         captureStatus = text("", 13, MUTED).withTop(14).also(content::addView)
-        content.addView(action("Menu główne", ID_OPTIONS) { startActivity(Intent(this,HomeActivity::class.java)) }.withTop(14))
+        content.addView(action("Menu główne", ID_OPTIONS) { startActivity(Intent(this,HomeActivity::class.java)) }.apply { tag = eu.komars.forgescanner.ui.tutorial.FeatureGuides.RES_MENU }.withTop(14))
         eu.komars.forgescanner.ui.SupportFooter.add(this,content)
+        eu.komars.forgescanner.ui.tutorial.FeatureGuides.showScreenTour(this, eu.komars.forgescanner.ui.tutorial.FeatureGuides.RESOURCES)
     }
 
     private fun buildResultsScreen(content: LinearLayout) {
         if (scanner.automaticMode) scanner.overlay.hide() else scanner.overlay.minimize()
         scanner.autoOverlay.hide()
         content.addView(action("‹ Wróć", ID_BACK, quiet = true) { showHome() })
-        content.addView(text("Sprawdź dane", 27, FOREGROUND, bold = true).withTop(18))
+        content.addView(text("Sprawdź dane", 27, FOREGROUND, bold = true).apply { tag = eu.komars.forgescanner.ui.tutorial.FeatureGuides.REV_TITLE }.withTop(18))
         if(scanner.session.snapshot().values.isNotEmpty()) content.addView(text("Ostatni zapis: "+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(scanner.session.snapshot().updatedAtMillis)),12,MUTED).withTop(6))
-        if (scanner.demo) content.addView(text("DEMO — przykładowe dane, bez wysyłania do serwera", 14, ACCENT, bold = true).withTop(10))
         content.addView(text("9880 = 9,88k. Puste pole oznacza brak odczytu. Wpisz 0, jeśli nic nie masz.", 13, MUTED).withTop(10))
         ResourceField.entries.forEach { addResourceField(content, it) }
-        content.addView(action("Domyślne koszty: 200 / 50", ID_DEFAULT_COSTS, quiet = true) { confirmDefaultCosts() }.withTop(16))
-        content.addView(text(if (scanner.demo) "DEMO: wysyłka jest symulowana lokalnie. Kopiowany tekst nie uruchomi importu." else "Wyślij zapisze te zasoby i koszty w bocie dla konta: ${scanner.mobile.name ?: "najpierw połącz Discorda"}. Będą widoczne w raportach klanu. Skopiuj komendę pozwala zamiast tego uruchomić /import w Discordzie.", 13, MUTED).withTop(12))
-        content.addView(action(if (scanner.demo) "Skopiuj przykład DEMO" else "Skopiuj komendę", ID_COPY, primary = true) { validatedValues()?.let { copyConfirmedValues(it) } }.withTop(14))
-        content.addView(action("Wyślij dane do bota", ID_SEND, primary = true) { confirmSend() }.withTop(12))
+        content.addView(action("Domyślne koszty: 200 / 50", ID_DEFAULT_COSTS, quiet = true) { confirmDefaultCosts() }.apply { tag = eu.komars.forgescanner.ui.tutorial.FeatureGuides.REV_COSTS }.withTop(16))
+        content.addView(text("Wyślij zapisze te zasoby i koszty w bocie dla konta: ${scanner.mobile.name ?: "najpierw połącz Discorda"}. Będą widoczne w raportach klanu. Skopiuj komendę pozwala zamiast tego uruchomić /import w Discordzie.", 13, MUTED).withTop(12))
+        content.addView(action("Skopiuj komendę", ID_COPY, primary = true) { validatedValues()?.let { copyConfirmedValues(it) } }.apply { tag = eu.komars.forgescanner.ui.tutorial.FeatureGuides.REV_COPY }.withTop(14))
+        content.addView(action("Wyślij dane do bota", ID_SEND, primary = true) { confirmSend() }.apply { tag = eu.komars.forgescanner.ui.tutorial.FeatureGuides.REV_SEND }.withTop(12))
         content.addView(action("Reset / nowe skanowanie", ID_RESET, quiet = true) { confirmNewScan() }.withTop(12))
+        // A plain back button at the bottom too: the one at the top is easy to miss (user request 2026-12-05).
+        content.addView(action("Wróć", 0x00f10050) { showHome() }.withTop(12))
+        // First scanned results: Botysław walks through checking and sending them (also after the welcome tour's first scan).
+        if (scanner.session.snapshot().values.isNotEmpty())
+            eu.komars.forgescanner.ui.tutorial.FeatureGuides.showReviewTour(this, scanner.mobile.paired)
     }
 
     private fun addResourceField(parent: LinearLayout, field: ResourceField) {
@@ -268,6 +295,7 @@ class MainActivity : Activity() {
             filters = arrayOf(InputFilter.LengthFilter(32))
             setSelectAllOnFocus(true)
             contentDescription = field.label
+            if (field.ordinal == 0) tag = eu.komars.forgescanner.ui.tutorial.FeatureGuides.REV_FIELD
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(value: CharSequence?, start: Int, count: Int, after: Int) = Unit
                 override fun onTextChanged(value: CharSequence?, start: Int, before: Int, count: Int) {
@@ -302,58 +330,120 @@ class MainActivity : Activity() {
         content.addView(action("Pomoc — jak używać skanera", ID_HELP) {
             requestedScreen = Screen.HELP; renderScreen()
         }.withTop(18))
-        content.addView(action(if (scanner.demo) "Wyłącz tryb demonstracyjny" else "Tryb demonstracyjny", ID_DEMO) { toggleDemo() }.withTop(12))
-        content.addView(text("Przykładowe wyniki i symulowane połączenie z Discordem. Dane demo pozostają na telefonie. Wyłączenie demo przywraca Twoje wcześniejsze wyniki i połączenie.", 13, MUTED).withTop(7))
-        content.addView(action("Automatyczny odczyt", 0x00f10031) { startAutomaticMode() }.withTop(18))
-        content.addView(action("Połącz z Discordem", 0x00f10011) { pairPhone() }.withTop(20))
-        content.addView(action("Odłącz telefon lokalnie", 0x00f10018, quiet = true) {
-            scanner.mobile.disconnect(); refreshConnectionScreen()
-            toast("Usunięto połączenie z telefonu. Dostęp możesz też cofnąć przez /mobile revoke.")
-        }.withTop(10))
+        content.addView(action("Pokaż samouczek od nowa", 0x00f1001e) {
+            eu.komars.forgescanner.ui.tutorial.TutorialStore.reset(this)
+            startActivity(Intent(this, HomeActivity::class.java).putExtra(HomeActivity.EXTRA_TUTORIAL, true)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        }.withTop(12))
+        // Discord: connect only while disconnected, otherwise disconnect (user decision 2026-12-05).
+        if (scanner.mobile.paired) {
+            content.addView(text("✓ Połączono: ${scanner.mobile.name}", 15, SUCCESS, bold = true).withTop(22))
+            content.addView(action("Odłącz od Discorda", 0x00f10018) { confirmDisconnect() }.withTop(10))
+        } else content.addView(action("Połącz z Discordem", 0x00f10011, primary = true) { pairPhone() }.withTop(22))
         content.addView(action("Sprawdź aktualizacje", 0x00f10019) {
             startActivity(Intent(this, eu.komars.forgescanner.update.UpdateActivity::class.java).putExtra("manual", true))
-        }.withTop(20))
-        content.addView(action("Zatrzymaj nakładkę", 0x00f1001a, quiet = true) {
-            openGameWhenReady = false; scanner.closeScanner(); showHome()
+        }.withTop(12))
+        // Stays on Options after stopping (user report 2026-12-05) and is greyed out while no overlay runs.
+        val overlayRunning = eu.komars.forgescanner.capture.CaptureConnection.state.let {
+            it == eu.komars.forgescanner.capture.CaptureState.READY || it == eu.komars.forgescanner.capture.CaptureState.STARTING
+        }
+        content.addView(action(if (overlayRunning) "Zatrzymaj nakładkę" else "Nakładka nie działa", 0x00f1001a) {
+            openGameWhenReady = false; scanner.closeScanner(); showOptions()
             toast("Nakładka zatrzymana.")
-        }.withTop(10))
-        content.addView(action("Nowe skanowanie", ID_RESET, quiet = true) { confirmNewScan() }.withTop(10))
-        content.addView(action("Usuń zapisane ustawienia odczytu", 0x00f1001b, quiet = true) { confirmClearCalibration() }.withTop(10))
-        content.addView(action("Usuń dane aplikacji", 0x00f1001c, quiet = true) { confirmEraseApplicationData() }.withTop(10))
+            // The capture service reports "stopped" a moment later; then the button greys out.
+            window.decorView.postDelayed({ if (!isFinishing && requestedScreen == Screen.OPTIONS) showOptions() }, 700)
+        }.apply { isEnabled = overlayRunning; alpha = if (overlayRunning) 1f else .45f }.withTop(12))
+        content.addView(action("☕ Buy me a coffee", 0x00f1001f) {
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://buymeacoffee.com/sirmaxen"))) }
+        }.withTop(12))
+        if (AdminMode.enabled(this)) addAdminSection(content)
+        content.addView(action("Usuń dane aplikacji", 0x00f1001c, quiet = true) { confirmEraseApplicationData() }.withTop(22))
         content.addView(action("Polityka prywatności", 0x00f1001d, quiet = true) {
             runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://komars.eu/botyslaw-skaner/privacy.html"))) }
                 .onFailure { toast("Otwórz komars.eu/botyslaw-skaner/privacy.html") }
-        }.withTop(20))
+        }.withTop(10))
+    }
+
+    private fun confirmDisconnect() {
+        AlertDialog.Builder(this).setTitle("Odłączyć od Discorda?")
+            .setMessage("Bez połączenia skanery nie działają. Połączysz się ponownie kodem z /mobile pair. Dostęp możesz też cofnąć na Discordzie przez /mobile revoke.")
+            .setPositiveButton("Odłącz") { _, _ ->
+                scanner.closeScanner(); scanner.mobile.disconnect()
+                startActivity(Intent(this, HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                finish()
+            }.setNegativeButton("Anuluj", null).show()
+    }
+
+    /** Hidden admin tools (see [AdminMode]). */
+    private fun addAdminSection(content: LinearLayout) {
+        content.addView(text("Tryb admina", 17, WARNING, bold = true).withTop(26))
+        content.addView(text("Widoczny tylko na tym telefonie. Rola zmienia to, co pokazuje aplikacja; bot nadal sprawdza uprawnienia na Discordzie.", 13, MUTED).withTop(5))
+        val current = AdminMode.role(this)
+        content.addView(text("Rola w aplikacji: ${current.label}", 14, FOREGROUND).withTop(12))
+        AdminMode.Role.entries.forEachIndexed { i, role ->
+            content.addView(action((if (role == current) "✓ " else "") + role.label, 0x00f10040 + i, primary = role == current) {
+                AdminMode.setRole(this, role); refreshConnectionScreen(); toast("Rola: ${role.label}")
+            }.withTop(8))
+        }
+        content.addView(action("Wyślij logi teraz", 0x00f10044) { scanner.logs.flush(force = true); toast("Wysyłam logi do bota…") }.withTop(14))
+        content.addView(action("Wyczyść postęp samouczków", 0x00f10045) {
+            eu.komars.forgescanner.ui.tutorial.TutorialStore.reset(this); toast("Samouczki i przewodniki pokażą się od nowa.")
+        }.withTop(8))
+        content.addView(action("Wyczyść aplikację, zresetuj samouczek i rozpocznij jako członek", 0x00f10047) { confirmStartAsMember() }.withTop(8))
+        content.addView(action("Wyłącz tryb admina", 0x00f10046, quiet = true) {
+            AdminMode.disable(this); refreshConnectionScreen(); toast("Tryb admina wyłączony.")
+        }.withTop(8))
     }
 
     private fun buildHelpScreen(content: LinearLayout) {
         content.addView(action("‹ Opcje", ID_BACK, quiet = true) { showOptions() })
-        content.addView(text("Pomoc", 27, FOREGROUND, bold = true).withTop(18))
+        AdminMode.helpOpened(); helpOnScreen = true
+        content.addView(text("Pomoc", 27, FOREGROUND, bold = true).apply {
+            // Hidden admin unlock: exactly 5 taps here, leave the help, open it again, exactly 5 taps, leave it.
+            setOnClickListener { AdminMode.titleTapped() }
+        }.withTop(18))
         fun section(title: String, body: String) {
             content.addView(text(title, 17, FOREGROUND, bold = true).withTop(22))
             content.addView(text(body, 14, MUTED).withTop(7))
         }
-        section("1. Automatyczny odczyt", "Zezwól na wyświetlanie nad grą. Na ekranie głównym wybierz Automatyczny odczyt. Za pierwszym razem zaakceptuj zgodę na sterowanie gestami i włącz usługę w ustawieniach Androida. W oknie udostępniania ekranu wybierz wyłącznie Forge Master. Zgoda systemowa jest potrzebna przy każdym nowym uruchomieniu odczytu.")
-        section("2. Zatwierdź ustawienia", "Podczas konfiguracji skaner proponuje miejsca liczników i przycisków. Każde pole zobaczysz na ekranie: zatwierdź je lub popraw zaznaczenie. Listy wierzchowców oraz zwierzaków/jajek zaznaczasz ręcznie. Zapisane obszary i miejsca kliknięć służą do kolejnych skanów; poprawa jednego pola nie powtarza całej konfiguracji. Liczniki zaznaczaj razem z ikoną i całym paskiem, zostawiając zapas na większą liczbę; dla młotków wybierz dolny pasek kowadła.")
-        section("3. Skanuj z zapisanych pól", "Zacznij na ekranie młotków i naciśnij Skanuj. Skaner korzysta z zapisanych obszarów, otwiera kolejne ekrany i przewija listy. Nie dotykaj gry w czasie działania. STOP zatrzymuje sekwencję, a Zakończ listę pozwala zakończyć liczenie ręcznie. Sprawdź wyniki przed wysłaniem.")
-        section("Manualny odczyt", "To dotychczasowa nakładka z ręcznym przechodzeniem między ekranami. Wybierz Manualny odczyt, pokaż ekran wskazany w nakładce i naciśnij Ustaw, aby zaznaczyć licznik lub listę. Klucze i koszt oraz bilety i koszt x5 mają po dwa obszary. Po ustawieniu możesz używać Skanuj. Listę przewijaj od góry do dołu, obserwując licznik i podpowiedzi; na końcu przytrzymaj ją nieruchomo albo zakończ ręcznie. Ten tryb nie wymaga usługi sterowania gestami.")
-        section("4. Sprawdź i wyślij", "W Wynikach sprawdź wszystkie 7 pól, w tym ostatni rząd listy i wartości oznaczone jako estymacja. Baza to 1 wierzchowiec lub 3 zwierzaki — odejmij je tylko wtedy, gdy są na zeskanowanej liście. Skopiuj komendę przygotowuje /import do Discorda. Wyślij dane do bota aktualizuje połączone konto. Aby połączyć konto, użyj Połącz z Discordem i kodu z /mobile pair. Skanowanie działa też bez parowania.")
-        section("Sterowanie", "Przeciągnij nakładkę, aby ją przesunąć. Menu otwiera dodatkowe czynności, krzyżyk kończy odczyt. Wróć do aplikacji skanera pozwala wrócić do wyników. Opcje zawierają reset, zmianę ustawień i sprawdzanie aktualizacji.")
-        section("Tryb demonstracyjny", "W Opcjach włączysz przykładowe wyniki. Parowanie i wysyłanie są symulowane lokalnie; dane demo nie trafiają do prawdziwego klanu. Tryb nie wymaga konta Discord ani zgody na nakładkę. Wyłączysz go również w Opcjach.")
-        section("Prywatność", "Skaner analizuje ekran na telefonie. Nie wysyła nagrań ani obrazów. Synchronizacja przekazuje tylko sprawdzone liczby. Odczyt możesz zawsze zatrzymać krzyżykiem lub w powiadomieniu Androida.")
-    }
-
-    private fun toggleDemo() {
-        scanner.setDemo(!scanner.demo)
-        drafts.clear(); dirtyFields.clear(); fields.clear(); fieldNotes.clear()
-        currentScreen = null; requestedScreen = if (scanner.demo) Screen.RESULTS else Screen.OPTIONS
-        renderScreen()
+        section("Na start", "Aplikacja działa po połączeniu z Discordem klanu: na dowolnym kanale serwera wpisz /mobile pair i wklej w aplikacji prywatny kod od Botysława. Potem zezwól na wyświetlanie nad grą, włącz dostępność „Botysław: automatyczny skan” i zezwól na powiadomienia. Samouczek przeprowadzi Cię przez to krok po kroku.")
+        section("Skaner zasobów: automatyczny odczyt", "Dotknij Automatyczny odczyt i w oknie udostępniania wybierz Forge Master. Skaner sam przechodzi po ekranach gry i przewija listy. Za pierwszym razem zatwierdzasz proponowane pola albo poprawiasz ramkę; kolejne skany korzystają z zapisanych ustawień. Gdy widzisz „Nie dotykaj gry”, poczekaj. STOP zatrzymuje skaner w każdej chwili.")
+        section("Skaner zasobów: manualny odczyt", "Nad grą pojawia się panel z krokami. Sam otwierasz wskazany ekran, a skaner odczytuje liczniki i przewijane listy. Przydaje się, gdy automat się pogubi. Ten tryb nie wymaga sterowania gestami.")
+        section("Wyniki i wysyłanie", "Wyniki są dostępne po skanie. Sprawdź wszystkie pola, zwłaszcza wartości oznaczone jako estymacja, popraw to, co się nie zgadza, i dotknij Wyślij dane do bota. Skopiuj komendę przygotowuje /import do wklejenia na Discordzie.")
+        section("Walki", "Za pierwszym razem dotknij Konfiguracja i zatwierdź pola profilu postaci. Potem w Symulatorze walki otwórz w grze swój profil i dotknij Skanuj moje, następnie profil przeciwnika i Skanuj przeciwnika, a na końcu wybierz rodzaj walki. Zarząd ma tu też odczyt listy wojennej; ranking klanu trafia na Discorda (/report).")
+        section("Badania klanu (tylko zarząd)", "Drzewo badań wojennych klanu. Przycisk widzi tylko zarząd: aktualizuje je skanem z gry, a cały klan widzi wynik na Discordzie.")
+        section("Botysław i przewodniki", "Przy pierwszym użyciu każdej funkcji Botysław najpierw powie, co się stanie. Etap samouczka pominiesz przyciskiem na dole lub u góry, a z zaznaczonym „Wiem już wszystko” — cały samouczek. Opcje → Pokaż samouczek od nowa włączy go ponownie. Dotknij Botysława, gdy coś mówi, a zniknie.")
+        section("Połączenie", "Botysław odłącza telefon, gdy opuścisz serwer klanu albo stracisz rolę klanu. Wtedy połącz się ponownie przez /mobile pair. W Opcjach możesz też odłączyć telefon sam.")
+        section("Prywatność", "Skaner analizuje obraz gry na telefonie. Nie wysyła nagrań ani obrazów. Do bota trafiają tylko sprawdzone liczby i logi techniczne. Odczyt zatrzymasz krzyżykiem nakładki lub w powiadomieniu Androida.")
     }
 
     private fun refreshConnectionScreen() {
         rememberDraft()
         currentScreen = null
         renderScreen()
+    }
+
+    /**
+     * Admin (user request 2026-12-05): one step to see the app as a new clan member. Clears local data (screen fields,
+     * results, settings, tutorials, saved war data), keeps the Discord pairing, and restarts the app with the member role.
+     */
+    private fun confirmStartAsMember() {
+        AlertDialog.Builder(this).setTitle("Rozpocząć od nowa jako członek?")
+            .setMessage("Usunę ustawione pola ekranów, wyniki, ustawienia, postęp samouczka i zapisane dane wojny. Połączenie z Discordem zostaje. Aplikacja uruchomi się ponownie z rolą członka klanu, aż do następnego uruchomienia.")
+            .setPositiveButton("Wyczyść i uruchom") { _, _ ->
+                scanner.closeScanner()
+                java.io.File(applicationInfo.dataDir, "shared_prefs").listFiles().orEmpty()
+                    .map { it.name.removeSuffix(".xml") }.filter { it !in AdminMode.KEPT_ON_RESET }
+                    .forEach { getSharedPreferences(it, MODE_PRIVATE).edit().clear().commit() }
+                databaseList().forEach { deleteDatabase(it) }
+                cacheDir.deleteRecursively(); filesDir.listFiles()?.forEach { it.deleteRecursively() }
+                eu.komars.forgescanner.ui.tutorial.TutorialStore.reset(this)
+                AdminMode.startAsMember(this)
+                // Fresh process, so nothing cleared stays in memory; the launcher flow starts as after a tap on the icon.
+                startActivity(Intent.makeRestartActivityTask(android.content.ComponentName(this, eu.komars.forgescanner.update.UpdateActivity::class.java)))
+                finishAffinity()
+                window.decorView.postDelayed({ Runtime.getRuntime().exit(0) }, 300)
+            }.setNegativeButton("Anuluj", null).show()
     }
 
     private fun confirmEraseApplicationData() {
@@ -379,7 +469,6 @@ class MainActivity : Activity() {
     }
 
     private fun startAutomaticMode() {
-        if (scanner.demo) { toast("Wyłącz DEMO przed skanowaniem gry."); return }
         val preferences = getSharedPreferences("automation_consent_v1", MODE_PRIVATE)
         val gestures = eu.komars.forgescanner.automation.GestureConnection
         if (preferences.getBoolean("disclosed", false) && !gestures.isConnected && gestures.enabledInSettings(this)) {
@@ -629,9 +718,6 @@ class MainActivity : Activity() {
     }
 
     private fun pairPhone() {
-        if (scanner.demo) {
-            scanner.mobile.pair("demo") { showMessage("Połączenie DEMO", it.getOrDefault("DEMO")) }; return
-        }
         if (syncBusy) { toast("Poczekaj na zakończenie połączenia."); return }
         val input = EditText(this).apply { hint = "6 znaków z /mobile pair"; isSingleLine = true; filters = arrayOf(InputFilter.LengthFilter(64)) }
         AlertDialog.Builder(this).setTitle("Połącz z Discordem")
@@ -662,11 +748,11 @@ class MainActivity : Activity() {
         if (!scanner.mobile.paired) { pairPhone(); return }
         learnEditedCounters(values)
         syncBusy = true
-        toast(if (scanner.demo) "Symulacja wysyłania…" else "Wysyłanie…")
+        toast("Wysyłanie…")
         scanner.mobile.send(values) { result ->
             syncBusy = false
             if (result.isSuccess && scanner.session.snapshot().startedAtMillis == sessionStart) {
-                if(!scanner.demo) eu.komars.forgescanner.model.ConfirmedCostMemory(this).remember(scanner.mobile.name.orEmpty(),values)
+                eu.komars.forgescanner.model.ConfirmedCostMemory(this).remember(scanner.mobile.name.orEmpty(),values)
                 scanner.closeScanner(); showHome()
             }
             if (!isFinishing && !isDestroyed) {
@@ -676,7 +762,6 @@ class MainActivity : Activity() {
     }
 
     private fun learnEditedCounters(values: Map<ResourceField, Long>) {
-        if (scanner.demo) return
         val font = eu.komars.forgescanner.battle.GameDigitMemory.shared ?: return
         val edited = values.filterKeys { it in dirtyFields }
         if (edited.isEmpty()) return
@@ -705,7 +790,7 @@ class MainActivity : Activity() {
             return
         }
         try {
-            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Forge Master · zasoby", if (scanner.demo) "DEMO — dane przykładowe, nie importuj do bota\n" + ClipboardReportFormatter.format(snapshot) else ClipboardReportFormatter.command(snapshot)))
+            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Forge Master · zasoby", ClipboardReportFormatter.command(snapshot)))
         } catch (_: Exception) {
             showMessage("Nie skopiowano raportu", "Schowek jest obecnie niedostępny. Spróbuj ponownie.")
             return
@@ -716,7 +801,7 @@ class MainActivity : Activity() {
         CaptureConnection.stop()
         scanner.overlay.hide()
         renderSnapshot()
-        toast(if (scanner.demo) "Skopiowano przykład DEMO." else "Skopiowano /import. Wklej i uruchom komendę w Discordzie.")
+        toast("Skopiowano /import. Wklej i uruchom komendę w Discordzie.")
     }
 
     private fun confirmNewScan() {
@@ -737,20 +822,6 @@ class MainActivity : Activity() {
         dirtyFields.clear()
         requestedScreen = Screen.HOME
         renderScreen()
-    }
-
-    private fun confirmClearCalibration() {
-        AlertDialog.Builder(this)
-            .setTitle("Usunąć ustawienia odczytu?")
-            .setMessage("Przy kolejnym odczycie ponownie zatwierdzisz pola i miejsca kliknięć oraz zaznaczysz listy. Wyniki i połączenie z Discordem pozostaną.")
-            .setPositiveButton("Usuń ustawienia") { _, _ ->
-                scanner.calibrations.clear()
-                scanner.autoOverlay.clearSettings()
-                scanner.overlay.resetSession()
-                toast("Ustawienia odczytu usunięte.")
-            }
-            .setNegativeButton("Anuluj", null)
-            .show()
     }
 
     private fun rememberDraft() {
@@ -826,7 +897,6 @@ class MainActivity : Activity() {
         const val ID_RESET = 0x00f10009
         const val ID_BACK = 0x00f10006
         const val ID_DEFAULT_COSTS = 0x00f10007
-        const val ID_DEMO = 0x00f10015
         const val ID_HELP = 0x00f10016
         const val ID_CAPTURE_DISCLOSURE = 0x00f10017
         const val FIELD_ID_BASE = 0x00f10100
@@ -842,5 +912,6 @@ class MainActivity : Activity() {
         private val ACCENT = eu.komars.forgescanner.ui.ScannerAppearance.ACCENT
         private val PRIMARY = eu.komars.forgescanner.ui.ScannerAppearance.PRIMARY
         private val SUCCESS = eu.komars.forgescanner.ui.ScannerAppearance.SUCCESS
+        private val WARNING = eu.komars.forgescanner.ui.ScannerAppearance.WARNING
     }
 }

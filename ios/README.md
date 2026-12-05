@@ -1,8 +1,8 @@
 # Botysław Skaner na iOS i iPadOS
 
-Pierwsza wersja testowa 0.1.0 (3) obejmuje skan zasobów, liczenie przewijanych list, wysyłkę na Discorda i symulację walki 1 na 1. iPadOS prowadzi przez transmisję systemową, a gracz otwiera i przewija widoki ręcznie. Brakujące lub niepewne odczyty można poprawić przed użyciem. Zakres i ograniczenia opisuje [plan](PLAN.md).
+Wersja testowa na iPhone’a i iPada obejmuje skan zasobów, liczenie przewijanych list, wysyłkę na Discorda i symulację walki 1 na 1. Gracz uruchamia transmisję systemową i ręcznie otwiera oraz przewija widoki według podpowiedzi. Brakujące lub niepewne odczyty można poprawić przed użyciem. Zakres i ograniczenia opisuje [plan](PLAN.md).
 
-Odczyty powstają z dwóch kolejnych próbek. Dane odczytu trafiają do App Group, a klucz parowania do systemowego pęku kluczy aplikacji. Wysyłka odbywa się dopiero po zatwierdzeniu wyniku przez gracza. Klatki nie są zapisywane do pliku ani wysyłane.
+Odczyty analizujemy podczas transmisji. Dane odczytu trafiają do App Group, a klucz parowania do systemowego pęku kluczy aplikacji. Po zakończeniu skanu zasobów przy niepotwierdzonych lub przybliżonych odczytach można zobaczyć wycinki wykrytych liczników. Wycinki są lokalne i zastępuje je kolejny skan zasobów. Pełne klatki nie są zapisywane. Po sparowaniu aplikacja wysyła tekstową diagnostykę odczytu do serwera bota. Aktualizacja zasobów na Discordzie wymaga osobnego zatwierdzenia.
 
 ## 1. Przenieś źródła na Maca
 
@@ -14,6 +14,20 @@ Do tego uruchomienia nie są potrzebne katalogi `.signing`, `.local`, `.gradle`,
 
 Framework obejmuje urządzenia iOS (ARM64) oraz symulatory na Macach Apple Silicon
 (ARM64) i Intel (x86_64).
+Generator zapisuje format projektu zgodny z Xcode 14.2.
+
+Lokalny zespół podpisywania można zapisać w pliku
+`.local/ios-signing.xcconfig` w katalogu głównym repozytorium:
+
+```xcconfig
+DEVELOPMENT_TEAM = TWOJ_TEAM_ID
+```
+
+Plik jest ignorowany przez Git. Wczytują go oba targety przez
+`ios/Signing.xcconfig`, również po ponownym uruchomieniu XcodeGen.
+Personal Team nie obsługuje wymaganych App Groups; samo wskazanie zespołu
+nie odblokowuje testu transmisji na urządzeniu. Symulator można budować
+bez podpisywania (`CODE_SIGNING_ALLOWED=NO`).
 
 1. Zainstaluj Xcode obsługujący wersję iPadOS na tablecie. Otwórz go raz, żeby zakończyć instalację komponentów. Potrzebne są też JDK 17 i XcodeGen. Jeśli używasz Homebrew, zainstalujesz XcodeGen przez `brew install xcodegen`.
 2. W Terminalu, w katalogu `botyslaw-skaner`, uruchom:
@@ -37,7 +51,7 @@ Framework obejmuje urządzenia iOS (ARM64) oraz symulatory na Macach Apple Silic
 ## 4. Pierwsza próba odczytu
 
 1. Otwórz Botysława na iPadzie, zezwól na powiadomienia, naciśnij systemowy przycisk transmisji i wybierz **Botysław**. Przełącz się do Forge Master w pionie, na pełnym ekranie.
-2. Zostań chwilę na ekranie głównym. Otwórz wierzchowce od góry listy. Pokaż klucze i koszt ×1, po czym przewijaj spokojnie, zostawiając wspólny rząd między widokami. Zatrzymaj się chwilę na dole i zamknij listę. Pokaż bilety i cenę ×5 w Umiejętnościach, a potem analogicznie przewiń listę Zwierzaków. Opcjonalnie wejdź do Drzewa technologii po liczniki fiolek. Jeśli nie pojawiają się powiadomienia, przejdź dalej ręcznie.
+2. Stay on the home screen briefly. Show the mount keys and ×1 cost, then follow the scrolling prompt. Start at the top and hold the drag at the end. Open Skills to show tickets and the ×5 cost, then scroll the Pets list the same way. Optionally open Technology to show the vials.
 3. Zatrzymaj transmisję w Centrum sterowania i wróć do aplikacji. Porównaj odczyty z ekranem gry. Sprawdź, czy szczególnie młotki, koszty i liczniki z sufiksem `k`/`m` mają prawidłowe wartości. Sprawdź liczbę wierzchowców (bez jednego bazowego) i zwierzaków lub jajek (bez trzech bazowych). Jeśli wcięło rząd lub pole pozostało puste, popraw liczbę albo zeskanuj ponownie wolniej. Pierwszy test można zrobić bez wysyłania.
 4. Jeśli chcesz sprawdzić synchronizację, wpisz kod z Discorda z `/mobile pair`. Nowe parowanie zastępuje poprzednie połączenie tego samego konta na tym serwerze. Do prób użyj konta testowego. Po zatwierdzeniu wysyłki porównaj liczby z `/report resources`.
 

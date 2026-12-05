@@ -14,7 +14,7 @@ private const val SETUP_SCHEMA = 3
 
 class ScannerApplication : Application() {
     /** Uploads local scan/war/ranking logs to the bot, so problems can be checked without a USB cable. */
-    val logs by lazy { eu.komars.forgescanner.sync.LogUploader(this, mobile) { demo } }
+    val logs by lazy { eu.komars.forgescanner.sync.LogUploader(this, mobile) }
     val knowledge by lazy { eu.komars.forgescanner.sync.SharedKnowledgeSync(this, mobile) }
     var session = ScanSession()
         private set
@@ -22,11 +22,28 @@ class ScannerApplication : Application() {
         private set
     val flow = GuidedScanFlow { session }
     var battleMode = false
-    val battleOverlay by lazy { eu.komars.forgescanner.battle.BattleOverlay(this) }
-    val warOverlay by lazy { eu.komars.forgescanner.battle.WarPreparationOverlay(this) }
+    private val battleOverlayLazy = lazy { eu.komars.forgescanner.battle.BattleOverlay(this) }
+    private val warOverlayLazy = lazy { eu.komars.forgescanner.battle.WarPreparationOverlay(this) }
+    val battleOverlay by battleOverlayLazy
+    val warOverlay by warOverlayLazy
+
+    /**
+     * Screen sharing runs but no scanner reads, proposes or selects anything: Botysław may walk over the game.
+     */
+    /** Help for the overlay stage the player is at, for Botysław over the game (user request 2026-12-05). */
+    fun gameHelp(): List<String> = when {
+        !overlayIdle() -> emptyList()
+        warOverlayLazy.isInitialized() && warOverlay.helpLines().isNotEmpty() -> warOverlay.helpLines()
+        battleOverlayLazy.isInitialized() && battleOverlay.helpLines().isNotEmpty() -> battleOverlay.helpLines()
+        else -> autoOverlay.helpLines().ifEmpty { overlay.helpLines() }
+    }
+
+    fun overlayIdle() = CaptureConnection.state == CaptureState.READY && busyOwners.isEmpty() &&
+        overlay.idle && autoOverlay.idle &&
+        (!battleOverlayLazy.isInitialized() || battleOverlay.idle) && (!warOverlayLazy.isInitialized() || warOverlay.idle)
     private val captureIndicator by lazy { eu.komars.forgescanner.ui.CaptureIndicator(this) }
     private val busyOwners=mutableSetOf<String>()
-    fun setScannerBusy(owner:String,busy:Boolean) {if(busy)busyOwners+=owner else busyOwners-=owner;refreshIndicator()}
+    fun setScannerBusy(owner:String,busy:Boolean) {if(busy){busyOwners+=owner;eu.komars.forgescanner.ui.tutorial.MascotWanderer.vanish()} else busyOwners-=owner;refreshIndicator()}
     private fun refreshIndicator() {if(busyOwners.isNotEmpty() && CaptureConnection.state==CaptureState.READY)captureIndicator.show()else captureIndicator.hide()}
     var automaticMode = false
     lateinit var autoOverlay: eu.komars.forgescanner.ui.AutoScanOverlay
@@ -48,36 +65,16 @@ class ScannerApplication : Application() {
     lateinit var mobile: MobileSyncClient
         private set
 
-    @Volatile var demo = false
-        private set
-    private var realSession: ScanSession? = null
-
-    fun setDemo(enabled: Boolean) {
-        if (demo == enabled) return
-        closeScanner()
-        if (enabled) {
-            realSession = session
-            session = ScanSession().apply {
-                eu.komars.forgescanner.model.ResourceField.entries.forEach { field ->
-                    setValue(field, when(field) {
-                        eu.komars.forgescanner.model.ResourceField.HAMMERS -> 11026L
-                        eu.komars.forgescanner.model.ResourceField.MOUNT_KEYS -> 2840L
-                        eu.komars.forgescanner.model.ResourceField.MOUNT_COST -> 50L
-                        eu.komars.forgescanner.model.ResourceField.MOUNTS -> 5L
-                        eu.komars.forgescanner.model.ResourceField.TICKETS -> 9880L
-                        eu.komars.forgescanner.model.ResourceField.SKILL_COST -> 188L
-                        eu.komars.forgescanner.model.ResourceField.PETS -> 28L
-                        eu.komars.forgescanner.model.ResourceField.COINS -> 2_120_000L
-                        eu.komars.forgescanner.model.ResourceField.GEMS -> 7L
-                        eu.komars.forgescanner.model.ResourceField.SHELLS -> 78L
-                        eu.komars.forgescanner.model.ResourceField.RED_VIALS -> 46_600L
-                        eu.komars.forgescanner.model.ResourceField.GREEN_VIALS -> 1_680L
-                    })
-                }
-            }
-        } else { session = realSession ?: ScanSession(); realSession = null }
-        demo = enabled
-        flow.reset()
+    /**
+     * Scanners work only with a phone connected to the clan's Discord (user decision 2026-12-05). Without it the screen
+     * closes and the home screen shows the pairing step. Returns true when the screen may continue.
+     */
+    fun requirePairing(activity: android.app.Activity): Boolean {
+        if (mobile.paired) return true
+        android.widget.Toast.makeText(activity, mobile.revokedReason ?: "Najpierw połącz aplikację z Discordem klanu.", android.widget.Toast.LENGTH_LONG).show()
+        activity.startActivity(android.content.Intent(activity, HomeActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        activity.finish()
+        return false
     }
 
     private var restartScan = true
@@ -123,13 +120,14 @@ class ScannerApplication : Application() {
             }}
         }.start()
         calibrations = CalibrationStore(this)
-        mobile = MobileSyncClient(this, demoMode = { demo })
+        mobile = MobileSyncClient(this)
         // Shared reading knowledge from the bot server: new installs and updates start trained.
         knowledge.syncAsync(force=true)
         if(mobile.paired) eu.komars.forgescanner.model.ResourceDraftStore(this).load(mobile.name.orEmpty())?.let {session=it}
         watchResourceDraft()
         overlay = OverlayController(this, { session }, flow, calibrations)
         autoOverlay = eu.komars.forgescanner.ui.AutoScanOverlay(this, calibrations)
+        eu.komars.forgescanner.ui.tutorial.MascotWanderer.start(this)
         CaptureConnection.addStateListener { state, _ ->
             if(state==CaptureState.STOPPED || state==CaptureState.ERROR)busyOwners.clear()
             refreshIndicator()
@@ -144,7 +142,7 @@ class ScannerApplication : Application() {
     private fun watchResourceDraft() {
         val owner=mobile.name.orEmpty()
         session.onChange={snapshot ->
-            if(!demo && mobile.paired && mobile.name.orEmpty()==owner) {
+            if(mobile.paired && mobile.name.orEmpty()==owner) {
                 eu.komars.forgescanner.model.ResourceDraftStore(this).save(owner,snapshot)
                 val approved=snapshot.values.filter {it.key.isCost && it.value.confirmed && !it.value.approximate}.mapValues {it.value.value}
                 if(approved.isNotEmpty())eu.komars.forgescanner.model.ConfirmedCostMemory(this).remember(owner,approved)
