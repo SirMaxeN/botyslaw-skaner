@@ -95,7 +95,7 @@ object MascotWanderer {
     }
 
     private fun allowed(): Boolean {
-        if (!greeted || !Settings.canDrawOverlays(app)) return false
+        if (!greeted || !Settings.canDrawOverlays(app) || eu.komars.forgescanner.ui.HelpVideo.fullscreen) return false
         val activity = resumed
         // Not on the update check, and not while a dialog covers the screen (it takes the window focus), e.g. the update
         // offer or "Aktualizacja danych" after sending (user report 2026-12-05).

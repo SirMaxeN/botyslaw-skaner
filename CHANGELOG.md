@@ -1,5 +1,10 @@
 # Change log
 
+## 1.7.12 (79) — Google Play test (2026-12-06, vertical help video)
+
+- Help shows the tutorial video in a vertical 9:20 player (the video is a phone screen recording), centred and at most three quarters of the screen high.
+- The player's fullscreen button works: the video fills the screen with the system bars hidden; Back or the button exits. Botysław stays away while it is fullscreen.
+
 ## 1.7.11 (78) — Google Play test (2026-12-05, pre-production: help video)
 
 - The accessibility service description (Android settings) and the home screen note now also name opening player profiles for battle and war-list scans and closing the game's popups with their red X; still no summons, forging, merging, purchases or fights.
