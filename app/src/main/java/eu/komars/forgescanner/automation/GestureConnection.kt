@@ -44,7 +44,7 @@ object GestureConnection {
      * Runs [connected] as soon as the service binds (up to [timeoutMillis]) when it is enabled in settings;
      * otherwise [missing] runs at once. Avoids asking the player to enable an already enabled service.
      */
-    fun awaitConnection(context: android.content.Context, timeoutMillis: Long = 3000L, connected: () -> Unit, missing: () -> Unit) {
+    fun awaitConnection(context: android.content.Context, timeoutMillis: Long = 12_000L, connected: () -> Unit, missing: () -> Unit) {
         if (isConnected) { connected(); return }
         if (!enabledInSettings(context)) { missing(); return }
         val handler = android.os.Handler(android.os.Looper.getMainLooper())

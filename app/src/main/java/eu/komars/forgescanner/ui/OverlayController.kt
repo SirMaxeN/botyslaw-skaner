@@ -81,6 +81,8 @@ class OverlayController(
     private var recordingTitleView: TextView? = null
     private var recordingHintView: TextView? = null
     private var analyzing = false
+    /** Nothing is read, proposed or selected now: Botysław may appear over the game (user request 2026-12-05). */
+    val idle get() = root == null || (!busy && !analyzing && recording == null && dialog == null)
     private var compactRecording = false
     private var windowInsetY = 0
     private var recordingScreenRegion: Rect? = null
@@ -208,6 +210,24 @@ class OverlayController(
     }
 
     private fun configured(target: ScanTarget) = target.counters.all { calibrations.has(it) }
+    /** What Botysław says over the game in this panel's current state (user request 2026-12-05); empty when hidden or busy. */
+    fun helpLines(): List<String> {
+        if (root == null || !idle) return emptyList()
+        val target = flow.currentTarget
+        val draft = target?.let(inventories::get)
+        val lines = when {
+            flow.isComplete -> listOf("Wszystko odczytane. Dotknij „Wyniki”, sprawdź liczby i wyślij je do bota.")
+            target == null -> listOf("Dotknij „Skanuj”, a poprowadzę Cię po ekranach gry krok po kroku.")
+            draft != null -> listOf("Sprawdź wynik listy. Zgadza się? Dotknij „Potwierdź”.",
+                "Liczba się nie zgadza? „Nagraj od nowa” i przewiń listę jeszcze raz od samej góry, powoli.")
+            !configured(target) -> listOf("Otwórz w grze: ${target.displayTitle}. Potem dotknij „Ustaw” i zaznacz licznik razem z ikoną.")
+            target.isInventory -> listOf("Otwórz ${target.displayTitle}, zacznij od góry listy i dotknij „Skanuj”. Przewijaj powoli do końca.",
+                "Na końcu listy przytrzymaj ją chwilę nieruchomo, żebym wiedział, że to już wszystko.")
+            else -> listOf("Otwórz ${target.displayTitle} i dotknij „Skanuj”.",
+                "Liczba odczytana źle? „Ustaw” pozwala poprawić ramkę.")
+        }
+        return if (lastMessage.isNotBlank()) lines + "Panel mówi: $lastMessage" else lines
+    }
 
     private fun configure(target: ScanTarget) {
         pendingCalibration.clear(); setupReadings.clear()
@@ -361,7 +381,6 @@ class OverlayController(
 
     private fun teachCounter(target: ScanTarget, value: Long) {
         val app = context.applicationContext as eu.komars.forgescanner.ScannerApplication
-        if (app.demo) return
         runCatching { eu.komars.forgescanner.battle.GameDigitMemory.shared?.confirmCounter(target.field.name, value) }
         runCatching { app.knowledge.syncAsync(force = true) }
     }

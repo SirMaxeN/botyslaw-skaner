@@ -37,6 +37,8 @@ object SupportersIntro {
      * [full]: the first start or the first after an update / a list change: everything lasts [SupportersLayout.FULL]
      * times longer. [onClosed] runs once when the intro closes, by itself or skipped (it still counts as seen).
      */
+    fun isShowing(activity: Activity) = (activity.window.decorView as ViewGroup).findViewWithTag<View>(TAG) != null
+
     fun show(activity: Activity, supporters: SupportersClient.Supporters, full: Boolean = false, onClosed: () -> Unit = {}) {
         if (supporters.names.isEmpty()) return
         val decor = activity.window.decorView as ViewGroup
@@ -59,9 +61,15 @@ object SupportersIntro {
         val column = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
         root.addView(column, FrameLayout.LayoutParams(-1, -1))
         fun pad(left: Int, top: Int, right: Int, bottom: Int) = column.setPadding(dp(20) + left, dp(36) + top, dp(20) + right, dp(20) + bottom)
-        if (Build.VERSION.SDK_INT >= 30) root.setOnApplyWindowInsetsListener { _, insets ->
-            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            pad(bars.left, bars.top, bars.right, bars.bottom); insets
+        if (Build.VERSION.SDK_INT >= 30) {
+            fun padFor(insets: WindowInsets) {
+                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                pad(bars.left, bars.top, bars.right, bars.bottom)
+            }
+            // The intro opens after the supporter list is refreshed, often when the window is already laid out
+            // and its insets were dispatched: take the current ones now so it does not start under the status bar.
+            decor.rootWindowInsets?.let(::padFor) ?: pad(0, dp(24), 0, dp(16))
+            root.setOnApplyWindowInsetsListener { _, insets -> padFor(insets); insets }
         } else { pad(0, dp(24), 0, dp(16)) }
 
         val heart = TextView(activity).apply {
@@ -128,6 +136,7 @@ object SupportersIntro {
         column.addView(hint, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
 
         decor.addView(root, FrameLayout.LayoutParams(-1, -1))
+        root.requestApplyInsets()
         if (!ValueAnimator.areAnimatorsEnabled()) {
             // Animations off in system settings: a still screen that closes by itself.
             listOf(heart, title, subtitle, hint).forEach { it.alpha = 1f; it.scaleX = 1f; it.scaleY = 1f; it.translationY = 0f }

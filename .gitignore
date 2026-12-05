@@ -50,3 +50,6 @@ verification/
 # OS metadata
 .DS_Store
 Thumbs.db
+local-artifacts/
+# Tutorial clips are app resources (see AGENTS.md "Tutorial pictures and clips").
+!app/src/main/res/raw/guide_*.mp4

@@ -20,16 +20,31 @@ import javax.net.ssl.HttpsURLConnection
 import org.json.JSONObject
 
 /** Fixed HTTPS origin, no redirects; device credential encrypted with a nonexportable Android key. */
-class MobileSyncClient(context: Context, private val demoMode: () -> Boolean = { false }, private val testTransport: ((String, JSONObject, String?) -> JSONObject)? = null) {
+class MobileSyncClient(context: Context, private val testTransport: ((String, JSONObject, String?) -> JSONObject)? = null) {
     private val settings = context.applicationContext.getSharedPreferences("mobile_sync", Context.MODE_PRIVATE)
     private val worker = Executors.newSingleThreadExecutor { task -> Thread(task, "ResourceSync").apply { isDaemon = true } }
     private val main = Handler(Looper.getMainLooper())
     private val pairingEpoch = java.util.concurrent.atomic.AtomicLong()
-    val name: String? get() = if (demoMode()) "Gracz demonstracyjny (DEMO)" else settings.getString("name", null)
-    val paired: Boolean get() = demoMode() || settings.contains("credential")
+    val name: String? get() = settings.getString("name", null)
+    val paired: Boolean get() = settings.contains("credential") || demo
+    /**
+     * Hidden demo for store reviewers (user decision 2026-12-05): the pairing code "demo" connects nothing. The app works
+     * as if paired, sending resources is only simulated and every other server call stops with a DEMO message.
+     * "Odłącz od Discorda" ends it.
+     */
+    val demo: Boolean get() = settings.getBoolean("demo", false)
+    /** Whether the bot last said this player is in clan management (war status); cleared on disconnect. */
+    val manager: Boolean get() = settings.getBoolean("manager", false)
+    fun rememberManager(value: Boolean) { synchronized(settings) { if (settings.contains("credential")) settings.edit().putBoolean("manager", value).apply() } }
+    /** Why the bot ended this phone's connection (left the clan server, no clan role, revoked); null when it did not. */
+    @Volatile var revokedReason: String? = null
 
     fun pair(code: String, callback: (Result<String>) -> Unit) {
-        if (demoMode()) { main.post { callback(Result.success("DEMO: połączenie symulowane lokalnie. Bez dostępu do Discorda.")) }; return }
+        if (code.trim().removeSurrounding("`").equals(DEMO_CODE, ignoreCase = true)) {
+            synchronized(settings) { settings.edit().clear().putBoolean("demo", true).putString("name", "Recenzent (DEMO)").apply() }
+            main.post { callback(Result.success("DEMO: połączenie symulowane, nic nie trafia na Discorda.")) }
+            return
+        }
         val epoch = pairingEpoch.get()
         execute(callback) {
         val response = post("pair", JSONObject().put("code", code.trim().removeSurrounding("`")), null)
@@ -49,7 +64,7 @@ class MobileSyncClient(context: Context, private val demoMode: () -> Boolean = {
     }
 
     fun send(values: Map<ResourceField, Long>, callback: (Result<String>) -> Unit) {
-        if (demoMode()) { main.post { callback(Result.success("DEMO: zasymulowano wysłanie danych. Nic nie wysłano do serwera ani Discorda.")) }; return }
+        if (demo) { main.post { callback(Result.success("DEMO: zasymulowano wysłanie. Nic nie wysłano do serwera ani na Discorda.")) }; return }
         val credential = settings.getString("credential", null)
         execute(callback) {
         require(values.keys.containsAll(ResourceField.required)) { "Sprawdź wszystkie wartości." }
@@ -89,7 +104,7 @@ class MobileSyncClient(context: Context, private val demoMode: () -> Boolean = {
     /** Shared reading knowledge (icons, digits) and profile backup; blocking, call from a worker thread. */
     /** Technical report of the last resource scan (POST /mobile/diagnostics); the server keeps the last three. */
     fun sendDiagnostics(payload:JSONObject,callback:(Result<String>)->Unit) {
-        if(demoMode()||!settings.contains("credential")) { main.post { callback(Result.success("skipped")) }; return }
+        if(!settings.contains("credential")) { main.post { callback(Result.success("skipped")) }; return }
         val credential=settings.getString("credential",null)
         execute(callback) { post("diagnostics",payload,token(credential)).optString("status") }
     }
@@ -97,9 +112,19 @@ class MobileSyncClient(context: Context, private val demoMode: () -> Boolean = {
     /** App text logs for remote diagnosis (POST /mobile/logs); blocking, call from a worker thread. */
     fun logsBlocking(payload:JSONObject):JSONObject = post("logs",payload,token(settings.getString("credential",null)))
     fun profilesBlocking(payload:JSONObject):JSONObject = post("profiles",payload,token(settings.getString("credential",null)),6*1024*1024)
+    /**
+     * Asks the bot whether this connection is still valid (POST /mobile/session). The bot disconnects players who left
+     * the clan's Discord server or lost their clan role; a 401 then clears the local credential (see [post]).
+     */
+    fun checkSession(callback: (Result<String>) -> Unit) {
+        if (!settings.contains("credential")) { main.post { callback(Result.success("skipped")) }; return }
+        val credential = settings.getString("credential", null)
+        execute(callback) { post("session", JSONObject(), token(credential)).optString("name") }
+    }
     fun disconnect() { synchronized(settings) { pairingEpoch.incrementAndGet(); settings.edit().clear().apply() } }
 
     private fun token(credential: String?): String {
+        check(!demo) { "Tryb DEMO: ta funkcja wymaga prawdziwego połączenia z Discordem klanu." }
         val bytes = Base64.decode(requireNotNull(credential) { "Najpierw połącz telefon z Discordem." }, Base64.NO_WRAP)
         require(bytes.size > 28)
         return Cipher.getInstance("AES/GCM/NoPadding").run {
@@ -118,7 +143,6 @@ class MobileSyncClient(context: Context, private val demoMode: () -> Boolean = {
     }
 
     private fun post(route: String, payload: JSONObject, credential: String?, maxBytes: Int = 8192): JSONObject {
-        check(!demoMode()) { "Tryb DEMO blokuje połączenia z serwerem bota." }
         testTransport?.let { return it(route, payload, credential) }
         val connection = URL("https://komars.eu/discord/botyslaw-smith/mobile/$route").openConnection() as HttpsURLConnection
         try {
@@ -141,6 +165,11 @@ class MobileSyncClient(context: Context, private val demoMode: () -> Boolean = {
                 }
             }
             val response = runCatching { JSONObject(bytes.toString("UTF-8")) }.getOrElse { JSONObject() }
+            if (status == 401 && credential != null) {
+                // The bot no longer accepts this phone: forget the credential so the app returns to pairing.
+                revokedReason = response.optString("error", "Połączenie z Discordem wygasło.")
+                synchronized(settings) { pairingEpoch.incrementAndGet(); settings.edit().clear().apply() }
+            }
             check(status in 200..299) {
                 if(status==404 && route in listOf("war-test","war-list","war-status","clan-ranking"))
                     "Raport ${if(route=="war-test") "testowy " else if(route=="clan-ranking") "rankingu " else "wojenny "}nie jest dostępny na serwerze (HTTP 404). Listy są zachowane w tej sesji. Po aktualizacji bota wybierz Kontynuuj — bez ponownego skanu."
@@ -156,5 +185,5 @@ class MobileSyncClient(context: Context, private val demoMode: () -> Boolean = {
             main.post { callback(result) }
         }
     }
-    companion object { private const val KEY = "botyslaw_device_sync_v1" }
+    companion object { private const val KEY = "botyslaw_device_sync_v1"; private const val DEMO_CODE = "demo" }
 }

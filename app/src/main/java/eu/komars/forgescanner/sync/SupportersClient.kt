@@ -9,7 +9,7 @@ import javax.net.ssl.HttpsURLConnection
  * Fetches the current thank-you list before the intro. The last downloaded or built-in list is the offline fallback.
  * The list lives on the bot server (config/supporters.json), so it can change without an app update.
  */
-class SupportersClient(context: Context, private val demoMode: () -> Boolean = { false }) {
+class SupportersClient(context: Context) {
     data class Supporters(val title: String, val names: List<String>)
 
     private val settings = context.applicationContext.getSharedPreferences("supporters", Context.MODE_PRIVATE)
@@ -24,7 +24,6 @@ class SupportersClient(context: Context, private val demoMode: () -> Boolean = {
 
     /** Delivers the current list or offline fallback to the caller. Network work stays off the UI thread. */
     fun refresh(onReady: (Supporters) -> Unit) {
-        if (demoMode()) { onReady(cached()); return }
         Thread {
             val fresh = runCatching {
                 val connection = URL(URL_LIST).openConnection() as HttpsURLConnection

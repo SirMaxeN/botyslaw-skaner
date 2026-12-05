@@ -12,9 +12,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Sends the app's local text logs to the bot (POST /mobile/logs), so scans can be diagnosed without a USB cable:
  * Android/data/…/files/logs (resource scan, war/ranking events, quick skills…), files/profiles (read profiles)
  * and the small text diagnostics in the cache. Growing logs (*.jsonl) send only their new complete lines;
- * snapshot files (*.json, *.txt) are sent again when they change. Never images. Only when paired, never in DEMO.
+ * snapshot files (*.json, *.txt) are sent again when they change. Never images. Only when paired.
  */
-class LogUploader(context: Context, private val mobile: MobileSyncClient, private val demoMode: () -> Boolean) {
+class LogUploader(context: Context, private val mobile: MobileSyncClient) {
     private val app = context.applicationContext
     private val state = app.getSharedPreferences("log_upload", Context.MODE_PRIVATE)
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "log-upload").apply { isDaemon = true } }
@@ -23,7 +23,7 @@ class LogUploader(context: Context, private val mobile: MobileSyncClient, privat
 
     /** Uploads what is new. [force]: at the end of a scan; otherwise at most every 30 s (e.g. on returning to the app). */
     fun flush(force: Boolean = false) {
-        if (demoMode() || !mobile.paired) return
+        if (!mobile.paired || mobile.demo) return
         val now = System.currentTimeMillis()
         if (!force && now - lastRun < 30_000) return
         if (!running.compareAndSet(false, true)) return

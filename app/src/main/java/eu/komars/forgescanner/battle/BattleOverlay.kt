@@ -153,6 +153,8 @@ class BattleOverlay(private val context: Context) {
     private var generation=0
     private var active=false
         set(value) {field=value;updateIndicator()}
+    /** Nothing is read, proposed or selected now: Botysław may appear over the game (user request 2026-12-05). */
+    val idle get() = !active && selection==null
     private var side="self"
     private var setup=false
     private var index=0
@@ -345,6 +347,27 @@ class BattleOverlay(private val context: Context) {
     }
     private var manualRecoveryButton:Button?=null
     private var failureMessage:String?=null
+    /** What Botysław says over the game in this panel's current state (user request 2026-12-05); empty when hidden or busy. */
+    fun helpLines(): List<String> {
+        if (panel == null || !idle) return emptyList()
+        val own = runCatching { JSONObject(drafts.getString("self", "{}")!!) }.getOrNull()
+        val warDay = WarPreparationModel.day()
+        return when {
+            focusRetryAvailable -> listOf("Nie widzę gry. Otwórz Forge Master na profilu swojej postaci i dotknij „Kontynuuj”.")
+            failureMessage != null -> listOf("Nie udało się: $failureMessage",
+                "Spróbuj jeszcze raz albo dotknij „Uzupełnij dane ręcznie” i wpisz brakujące liczby z gry.")
+            !ready("self") && partialSetup("self") -> listOf("Konfiguracja przerwana. Otwórz swój profil i dotknij „Kontynuuj”, wrócę do brakującego pola.")
+            !ready("self") -> listOf("Zacznijmy od konfiguracji: otwórz w grze profil swojej postaci i dotknij „Ustaw pole”.",
+                "Ramka ma objąć całą liczbę. Zostaw trochę zapasu na większe wartości.")
+            own == null || own.length() == 0 -> listOf("Otwórz w grze profil swojej postaci i dotknij „Skanuj moje”.")
+            warDay != null && WarPreparationModel.day(java.time.Instant.ofEpochMilli(own.optLong("scannedAt"))) != warDay ->
+                listOf("Dane Twojej postaci są z innego dnia. Otwórz swój profil i ponów „Skanuj moje”.")
+            !dialogs.hasOpponent() -> listOf("Twoja postać zapisana. Otwórz profil przeciwnika i dotknij „Skanuj przeciwnika”.",
+                "Przeciwnika znajdziesz np. w rankingu albo na liście wojny klanów.")
+            else -> listOf("Wynik gotowy. „↻ Powtórz walkę” policzy jeszcze raz, a „Skanuj przeciwnika” sprawdzi kolejnego rywala.",
+                "Zmieniłeś wyposażenie? Ponów „Skanuj moje”, żeby symulacja była aktualna.")
+        }
+    }
     private var focusRetryAvailable=false
     private var focusRetryWaiting=false
 
@@ -475,7 +498,28 @@ class BattleOverlay(private val context: Context) {
         if(!recovering) { scanRecoveries=0;recheckOpponent=false;opponentReprepared=false }
         focusRetryAvailable=false;focusRetryWaiting=false;failureMessage=null;ownHomeKnown=false
         dialogs.hide();side=which;generation++;active=true;setup=forceSetup;runtimeKey="_prepare";session=null;width=0;height=0;status?.text="Przygotowuję skan. Nie dotykaj gry.";refreshChrome()
-        prepareScreen(forceSetup,0)
+        val token=generation
+        // The game just opened: wait for "Łączenie…" and close popups like "Nagroda offline" first (user request 2026-12-05).
+        eu.komars.forgescanner.automation.StartupScreenGuard(
+            frame={ next -> panel?.visibility=android.view.View.INVISIBLE; later(180) { frame(next) } },
+            tap={ x,y,next -> arm { tapPoint(x,y,next) } },
+            say={ panel?.visibility=android.view.View.VISIBLE; status?.text=it },
+            alive={ active && token==generation },
+            fail=::fail,
+        ).run { prepareScreen(forceSetup,0) }
+    }
+    /** A tap at a point found on screen (a popup's red X), with the same protection as saved buttons. */
+    private fun tapPoint(x:Float,y:Float,next:()->Unit) {
+        val token=generation
+        val r=Rect(x.toInt()-12,y.toInt()-12,x.toInt()+12,y.toInt()+12)
+        gestureSpace(r,{
+            if(!guard()) return@gestureSpace
+            GestureConnection.tap(requireNotNull(session),x,y) { result ->
+                if(!active || token!=generation) return@tap
+                shield.hide()
+                if(result.isFailure) fail(result.exceptionOrNull()?.message ?: "Nie udało się zamknąć okienka gry.") else next()
+            }
+        })
     }
     private fun prepareScreen(forceSetup:Boolean,attempt:Int,homeStable:Int=0) {
         panel?.visibility=android.view.View.INVISIBLE
@@ -609,8 +653,17 @@ class BattleOverlay(private val context: Context) {
             prefs.edit().putString("battle_$side",fields.toString()).remove("battle_setup_$side").apply()
             logSetup("done",JSONObject().put("fields",org.json.JSONArray(steps.filter(fields::has))));sendSetupLogs()
             active=false; setup=false
-            status?.text="Pola postaci zapisane. Najpierw konfiguruję badania i wojnę — nie dotykaj ekranu."
-            if(side=="self") (context.applicationContext as eu.komars.forgescanner.ScannerApplication).warOverlay.start(false,true) else scan()
+            val app=context.applicationContext as eu.komars.forgescanner.ScannerApplication
+            // Research and war setup serve only the war list and the brawl, which need management; members skip it
+            // (user decision 2026-12-05).
+            val manager=eu.komars.forgescanner.AdminMode.manager(context,app.mobile.manager)
+            if(side=="self" && manager) {
+                status?.text="Pola postaci zapisane. Najpierw konfiguruję badania i wojnę — nie dotykaj ekranu."
+                app.warOverlay.start(false,true)
+            } else {
+                status?.text="Pola postaci zapisane."
+                scan()
+            }
             return
         }
         if(steps[index] in profileKeys) {chooseProfileFields();return}
