@@ -49,6 +49,8 @@ class ScannerSmokeInstrumentation : Instrumentation() {
     private var warChromeOnly = false
     private var rosterFixture = false
     private var uiOnly = false
+    private var storeShotsSeconds = 0
+    private var storeScreen = "review"
     private var hammerExpected: Long? = null
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
@@ -61,6 +63,8 @@ class ScannerSmokeInstrumentation : Instrumentation() {
         warChromeOnly = arguments?.getString("warChromeOnly") == "true"
         rosterFixture = arguments?.getString("rosterFixture") == "true"
         uiOnly = arguments?.getString("uiOnly") == "true"
+        storeShotsSeconds = arguments?.getString("storeShots")?.toIntOrNull() ?: 0
+        storeScreen = arguments?.getString("storeScreen") ?: "review"
         hammerExpected = arguments?.getString("hammerExpected")?.toLongOrNull()
         start()
     }
@@ -68,6 +72,10 @@ class ScannerSmokeInstrumentation : Instrumentation() {
     override fun onStart() {
         val results = Bundle()
         try {
+            if (storeShotsSeconds > 0) {
+                results.putString("summary", showStoreResults(storeShotsSeconds)); results.putString("status", "passed")
+                finish(Activity.RESULT_OK, results); return
+            }
             if(fairyGlyphFixture){results.putString("summary",verifyFairyGlyph());results.putString("status","passed");finish(Activity.RESULT_OK,results);return}
             if(memberCloseFixture){results.putString("summary",verifyMemberClose());results.putString("status","passed");finish(Activity.RESULT_OK,results);return}
             if(warResumeOnly){results.putString("summary",verifyWarResume());results.putString("status","passed");finish(Activity.RESULT_OK,results);return}
@@ -125,6 +133,25 @@ class ScannerSmokeInstrumentation : Instrumentation() {
             results.putString("summary", failure.javaClass.simpleName + ": " + (failure.message ?: "Unknown failure"))
             finish(Activity.RESULT_CANCELED, results)
         }
+    }
+
+    /**
+     * Google Play screenshots (docs/play-console/PRODUCTION.md): sample results on the results screen, kept open for
+     * [seconds] so screenshots can be taken with adb. `storeScreen` = review (default), options or battle. Sample numbers only; nothing is sent.
+     */
+    private fun showStoreResults(seconds: Int): String {
+        val app = targetContext.applicationContext as ScannerApplication
+        runOnMainSync {
+            listOf(ResourceField.HAMMERS to 11_026L, ResourceField.MOUNT_KEYS to 2_840L, ResourceField.MOUNT_COST to 50L,
+                ResourceField.MOUNTS to 37L, ResourceField.TICKETS to 9_880L, ResourceField.SKILL_COST to 188L, ResourceField.PETS to 28L,
+                ResourceField.COINS to 1_250_000L, ResourceField.GEMS to 4_310L)
+                .forEach { (field, value) -> app.session.setValue(field, value) }
+        }
+        val screen = if (storeScreen == "battle") Intent(targetContext, eu.komars.forgescanner.battle.BattleActivity::class.java)
+            else Intent(targetContext, MainActivity::class.java).putExtra(storeScreen, true)
+        targetContext.startActivity(screen.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        Thread.sleep(seconds * 1000L)
+        return "store results shown for $seconds s"
     }
 
     private fun verifyFairyGlyph():String {

@@ -51,6 +51,24 @@ object ScannerAppearance {
         buttonTintList=android.content.res.ColorStateList.valueOf(ACCENT)
     }
     fun dp(context:Context,value:Int)=(value*context.resources.displayMetrics.density+.5f).toInt()
+
+    /**
+     * Root of a full-screen scrolling page. Android 15+ draws apps under a transparent status bar (statusBarColor is
+     * ignored), so scrolled content showed behind the clock: the frame keeps the status bar area plain, and the list
+     * still runs under the navigation bar. Pass the result to setContentView.
+     */
+    fun pageRoot(context:Context, scroll:android.widget.ScrollView, side:Int, top:Int, bottom:Int):android.widget.FrameLayout {
+        val root=android.widget.FrameLayout(context).apply { setBackgroundColor(BACKGROUND) }
+        scroll.clipToPadding=false
+        if(android.os.Build.VERSION.SDK_INT>=30) root.setOnApplyWindowInsetsListener { view,insets ->
+            val bars=insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+            view.setPadding(bars.left,bars.top,bars.right,0)
+            scroll.setPadding(side,top,side,bottom+bars.bottom)
+            insets
+        } else root.fitsSystemWindows=true
+        root.addView(scroll,android.widget.FrameLayout.LayoutParams(-1,-1))
+        return root
+    }
     fun rounded(context:Context,color:Int,radius:Int,stroke:Int)=GradientDrawable().apply {
         setColor(color);cornerRadius=dp(context,radius).toFloat();setStroke(dp(context,1),stroke)
     }

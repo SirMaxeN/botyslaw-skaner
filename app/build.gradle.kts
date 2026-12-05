@@ -10,8 +10,8 @@ android {
         manifestPlaceholders["appLabel"] = "Botysław Skaner"
         minSdk = 26
         targetSdk = 36
-        versionCode = 75
-        versionName = "1.7.8"
+        versionCode = 78
+        versionName = "1.7.11"
         buildConfigField("boolean", "PLAY_DISTRIBUTION", "false")
         // AUTO Test builds show every tutorial each time and start once unpaired, so the first-run flow can be tested.
         buildConfigField("boolean", "TUTORIAL_TESTING", "false")

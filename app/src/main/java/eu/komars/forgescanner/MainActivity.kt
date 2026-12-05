@@ -21,7 +21,6 @@ import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
-import android.view.WindowInsets
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -87,6 +86,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         // An Options-only instance (opened from the main menu) must not stop a scan running elsewhere.
         if (isFinishing && !isChangingConfigurations && !optionsFromHome) scanner.closeScanner()
+        helpVideo?.release(); helpVideo = null
         super.onDestroy()
     }
     override fun onStart() {
@@ -98,6 +98,10 @@ class MainActivity : Activity() {
         super.onResume()
         renderScreen()
     }
+
+    /** The Help video player, released whenever the screen is rebuilt or left. */
+    private var helpVideo: eu.komars.forgescanner.ui.HelpVideo.Player? = null
+    override fun onPause() { helpVideo?.pause(); super.onPause() }
 
     override fun onStop() {
         rememberDraft()
@@ -139,6 +143,7 @@ class MainActivity : Activity() {
     /** The help screen is shown: leaving it completes a step of the hidden admin unlock. */
     private var helpOnScreen = false
     private fun renderScreen() {
+        helpVideo?.release(); helpVideo = null
         if (helpOnScreen) { helpOnScreen = false; if (AdminMode.helpClosed(this)) toast("Tryb admina włączony. Znajdziesz go w Opcjach.") }
         // Review never needs screen capture. Preserve readings and pairing, but release
         // projection, gestures and both overlays even when review is opened/restored directly.
@@ -197,16 +202,9 @@ class MainActivity : Activity() {
             clipToPadding = false
             setPadding(dp(24), dp(36), dp(24), dp(28))
         }
-        if (Build.VERSION.SDK_INT >= 30) {
-            scroll.setOnApplyWindowInsetsListener { view, insets ->
-                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-                view.setPadding(dp(24) + bars.left, dp(24) + bars.top, dp(24) + bars.right, dp(24) + bars.bottom)
-                insets
-            }
-        } else scroll.fitsSystemWindows = true
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(content, android.widget.FrameLayout.LayoutParams(-1, -2))
-        setContentView(scroll)
+        setContentView(eu.komars.forgescanner.ui.ScannerAppearance.pageRoot(this, scroll, dp(24), dp(24), dp(24)))
         return content
     }
 
@@ -405,6 +403,15 @@ class MainActivity : Activity() {
         fun section(title: String, body: String) {
             content.addView(text(title, 17, FOREGROUND, bold = true).withTop(22))
             content.addView(text(body, 14, MUTED).withTop(7))
+        }
+        // The step-by-step video (user decision 2026-12-05); shown once its YouTube id is set in HelpVideo.
+        if (eu.komars.forgescanner.ui.HelpVideo.available) {
+            content.addView(text("Filmik: cała aplikacja krok po kroku", 17, FOREGROUND, bold = true).withTop(22))
+            val player = eu.komars.forgescanner.ui.HelpVideo.player(this).also { helpVideo = it }
+            content.addView(player, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+            content.addView(action("Otwórz w YouTube", 0x00f10051, quiet = true) {
+                eu.komars.forgescanner.ui.HelpVideo.openInYouTube(this)
+            }.withTop(8))
         }
         section("Na start", "Aplikacja działa po połączeniu z Discordem klanu: na dowolnym kanale serwera wpisz /mobile pair i wklej w aplikacji prywatny kod od Botysława. Potem zezwól na wyświetlanie nad grą, włącz dostępność „Botysław: automatyczny skan” i zezwól na powiadomienia. Samouczek przeprowadzi Cię przez to krok po kroku.")
         section("Skaner zasobów: automatyczny odczyt", "Dotknij Automatyczny odczyt i w oknie udostępniania wybierz Forge Master. Skaner sam przechodzi po ekranach gry i przewija listy. Za pierwszym razem zatwierdzasz proponowane pola albo poprawiasz ramkę; kolejne skany korzystają z zapisanych ustawień. Gdy widzisz „Nie dotykaj gry”, poczekaj. STOP zatrzymuje skaner w każdej chwili.")

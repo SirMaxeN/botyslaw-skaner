@@ -61,7 +61,8 @@ object WelcomeTour {
         add(Step("Walki", "Symulator walki 1 na 1 i ranking klanu. Zarząd ma tu też listę wojenną.", target = button(BATTLES)))
         // Shown to management only: the button is not there for members, so this step is skipped for them.
         add(Step("Badania klanu", "Drzewo badań wojennych klanu. Jako członek zarządu skanujesz je z gry, a cały klan widzi wynik na Discordzie.", target = button(RESEARCH)))
-        add(Step("Opcje", "Pomoc i „Pokaż samouczek od nowa”, gdybyś chciał wrócić do moich wskazówek.", target = button(OPTIONS)))
+        // The help video (user decision 2026-12-05) is announced here, where the player learns where Help is.
+        add(Step("Opcje", "Tu jest Pomoc z filmikiem, który krok po kroku pokazuje całą aplikację, oraz „Pokaż samouczek od nowa”, gdybyś chciał wrócić do moich wskazówek.", target = button(OPTIONS)))
         add(Step("Pierwszy skan zasobów", "Zróbmy razem pierwszy skan. Dotknij „Skaner zasobów”, a tam pokażę Ci, co i jak.", Mood.CHEER, target = button(RESOURCES), action = true))
     }
 

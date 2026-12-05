@@ -1,5 +1,27 @@
 # Change log
 
+## 1.7.11 (78) — Google Play test (2026-12-05, pre-production: help video)
+
+- The accessibility service description (Android settings) and the home screen note now also name opening player profiles for battle and war-list scans and closing the game's popups with their red X; still no summons, forging, merging, purchases or fights.
+- Help shows the step-by-step tutorial video from YouTube (https://youtu.be/GVuSkPZ4xYY, embedded player plus "Otwórz w YouTube").
+- The welcome tutorial's Options step tells the player that Help has a video explaining everything step by step.
+- Android 15: page content no longer scrolls under the transparent status bar (shared `ScannerAppearance.pageRoot`).
+- Removed leftover "wersja testowa" wording from the battle screen and its permission messages.
+- Botysław walks in first and his bubble then fades in and unfolds from his side; no empty white bubble before he appears.
+- Botysław stays away from the update check and from any dialog on screen (e.g. the update offer or "Aktualizacja danych" after sending).
+- Fewer game tips (5) and many more positive messages.
+- Saturday and Sunday: a mandatory first reminder that war day 6 (Sunday) is fought by the war list, everyone has an assigned opponent.
+
+## 1.7.10 (77) — Google Play test (2026-12-05, Botysław greeting and bubble)
+
+- Botysław greets right after the supporters' screen (after the welcome tutorial when it shows) and comes back every 10 s.
+- His speech bubble keeps the full line's size while typing, so on the right side he no longer shakes.
+
+## 1.7.9 (76) — Google Play test (2026-12-05, Botysław timing fixes)
+
+- Botysław appears only after the greeting that follows the supporters' screen, never before it.
+- After tapping a button he was licking, he stays on it instead of jumping aside to the fading tutorial card.
+
 ## 1.7.8 (75) — Google Play test (2026-12-05, tutorial, startup screens, management-only features)
 
 - Before every scan (resources, battle setup and simulator, war list, brawl, ranking, research) the app waits while the game shows "Łączenie…" / "Connecting…" and closes popups such as "Nagroda offline" with their red X.

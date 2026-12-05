@@ -364,7 +364,10 @@ class TutorialOverlay private constructor(
     /** Helper mascot peeking over the highlighted button's top edge near its right end, licking the edge. */
     private fun placeHelper() {
         val step = steps.getOrNull(index)
-        val show = step?.action == true && hasHole && waiting == null
+        // After the tap he stays on the button (user report 2026-12-05: he jumped aside to the fading card);
+        // the card's Botysław comes back only with the "Sprawdzam…" card or the next step.
+        val tapped = waiting != null && waiting === step && checks == 0
+        val show = step?.action == true && hasHole && (waiting == null || tapped)
         if (!show) {
             if (helper.visibility == View.VISIBLE) helper.visibility = View.INVISIBLE
             mascot.visibility = View.VISIBLE

@@ -46,22 +46,30 @@ object BotyslawLines {
         "Uśmiechnij się, to nic nie kosztuje, nawet klejnotów.",
         "Pamiętaj o przerwie i szklance wody, wojownik też odpoczywa.",
         "Trzymam za Ciebie kciuki!",
+        "Świetnie Ci idzie, tak trzymaj!",
+        "Każdy młotek się liczy, a Ty liczysz je najlepiej.",
+        "Klan ma szczęście, że jesteś z nami.",
+        "Wierzę w Ciebie, wojowniku!",
+        "Twoja wytrwałość robi wrażenie nawet na kowadle.",
+        "Dzięki, że dbasz o klan. To naprawdę widać.",
+        "Każda wojna to nowa szansa. Damy radę!",
+        "Twoje liczby rosną, widać postęp!",
+        "Nie ma złych dni w kuźni, są tylko dni na rozgrzewkę.",
+        "Masz w sobie ducha husarii!",
+        "Dobrze, że jesteś. Z Tobą kuźnia jest weselsza.",
+        "Krok po kroku, młot po młocie, aż na szczyt!",
+        "Jestem dumny, że mogę Ci pomagać.",
+        "Nawet porażka czegoś uczy. Następnym razem będzie lepiej!",
+        "Twój wkład w klan jest bezcenny.",
     ).map { Line(it, Mood.CHEER) }
 
+    /** Few game tips (user decision 2026-12-05: fewer tips, more positive messages). */
     private val game = listOf(
-        "Ciekawostka: im wyższy poziom kuźni, tym większa szansa na lepsze tiery sprzętu.",
         "Ciekawostka: duplikaty umiejętności podnoszą ich poziom.",
-        "Ciekawostka: zwierzaki ulepszasz, łącząc je z duplikatami.",
         "Rada: nagrody offline mają limit. Zaglądaj do gry co kilka godzin.",
         "Rada: długie ulepszenie kuźni najlepiej włączyć przed snem.",
-        "Rada: klejnoty są rzadkie, zostaw je na ważne chwile.",
-        "Rada: zwierzak z mocną cechą dodatkową bywa lepszy niż mała poprawa broni.",
-        "Rada: dobry zestaw umiejętności to coś na fale, coś na bossa i coś na przetrwanie.",
-        "Rada: na wyższych poziomach lochów rośnie szansa na rzadkie przedmioty.",
         "Forge Master to maraton, nie sprint. Spokojnie, kuźnia nie ucieknie.",
         "Symulator walki podpowie, z kim warto się zmierzyć.",
-        "W niedzielę odczytam też bonusy wojenne rywala.",
-        "Zarząd widzi zatwierdzone zasoby klanu na Discordzie.",
     ).map { Line(it, Mood.IDLE) }
 
     private val world = listOf(
@@ -96,11 +104,17 @@ object BotyslawLines {
 
     /**
      * Reminders shown right after the greeting each time the app opens (user request 2026-12-05): research 1 or 2 days
-     * before a research day, hatching 1 day before a hatching day.
+     * before a research day, hatching 1 day before a hatching day. On Saturday and Sunday always first: war day 6
+     * (Sunday) is fought by the war list, everyone has an assigned opponent (user decision 2026-12-05).
      */
     fun reminders(today: java.time.LocalDate = java.time.LocalDate.now(java.time.ZoneOffset.UTC)): List<Line> = buildList {
         val tomorrow = today.plusDays(1).dayOfWeek
         val later = today.plusDays(2).dayOfWeek
+        when (today.dayOfWeek) {
+            java.time.DayOfWeek.SATURDAY -> add(Line("⚔️ Pamiętaj: jutro (w niedzielę) jest 6. dzień wojny. Walczymy według listy wojennej, każdy ma wyznaczonego przeciwnika.", Mood.WORRY))
+            java.time.DayOfWeek.SUNDAY -> add(Line("⚔️ Pamiętaj: dziś jest 6. dzień wojny. Walczymy według listy wojennej, każdy ma wyznaczonego przeciwnika.", Mood.WORRY))
+            else -> Unit
+        }
         when {
             tomorrow in researchDays -> add(Line("⏰ Przypominam: jutro (${onDay[tomorrow]}) jest dzień badań w wojnie. Ustaw badania tak, żeby kończyły się jutro po resecie.", Mood.WORRY))
             later in researchDays -> add(Line("⏰ Przypominam: pojutrze (${onDay[later]}) jest dzień badań w wojnie. Zaplanuj badania tak, żeby kończyły się w tym dniu.", Mood.WORRY))

@@ -13,7 +13,6 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.view.View
-import android.view.WindowInsets
 import android.widget.*
 import eu.komars.forgescanner.automation.GestureConnection
 import eu.komars.forgescanner.sync.SupportersClient
@@ -106,13 +105,8 @@ class HomeActivity : Activity() {
             setBackgroundColor(S.BACKGROUND); isFillViewport = true; clipToPadding = false
             setPadding(dp(24), dp(36), dp(24), dp(28))
         }
-        if (Build.VERSION.SDK_INT >= 30) scroll.setOnApplyWindowInsetsListener { view, insets ->
-            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            view.setPadding(dp(24) + bars.left, dp(24) + bars.top, dp(24) + bars.right, dp(28) + bars.bottom)
-            insets
-        } else scroll.fitsSystemWindows = true
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        scroll.addView(body, FrameLayout.LayoutParams(-1, -2)); setContentView(scroll)
+        scroll.addView(body, FrameLayout.LayoutParams(-1, -2)); setContentView(S.pageRoot(this, scroll, dp(24), dp(24), dp(28)))
         fun label(value: String, size: Int = 13, color: Int = S.MUTED, bold: Boolean = false, top: Int = 0, tag: String? = null) {
             body.addView(TextView(this).apply {
                 text = value; textSize = size.toFloat(); setTextColor(color); this.tag = tag
@@ -158,7 +152,7 @@ class HomeActivity : Activity() {
             }
             if (!accessibility) {
                 label("Sterowanie skanowaniem", 17, S.FOREGROUND, true, 22, WelcomeTour.GESTURES)
-                label("Dostępność pozwala skanerowi otwierać wskazane ekrany i przewijać listy. STOP kończy działania i odczyt ekranu.", top = 5, tag = WelcomeTour.GESTURES)
+                label("Dostępność pozwala skanerowi otwierać wskazane ekrany i profile, przewijać listy i zamykać okienka gry. STOP kończy działania i odczyt ekranu.", top = 5, tag = WelcomeTour.GESTURES)
                 button("Włącz dostępność dla Botysława", tag = WelcomeTour.GESTURES) { startActivity(GestureConnection.settingsIntent()) }
             }
             if (!notifications) {

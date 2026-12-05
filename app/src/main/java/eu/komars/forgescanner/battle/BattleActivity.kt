@@ -23,7 +23,6 @@ import java.util.Date
 import eu.komars.forgescanner.ui.ScannerAppearance as Style
 import android.view.Gravity
 import android.graphics.Typeface
-import android.view.WindowInsets
 import android.os.Build
 
 class BattleActivity: Activity() {
@@ -68,17 +67,13 @@ class BattleActivity: Activity() {
         val scroll=ScrollView(this).apply {
             setBackgroundColor(Style.BACKGROUND);isFillViewport=true;clipToPadding=false;setPadding(dp(24),dp(36),dp(24),dp(28))
         }
-        if(Build.VERSION.SDK_INT>=30) scroll.setOnApplyWindowInsetsListener { view,insets ->
-            val bars=insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            view.setPadding(dp(24)+bars.left,dp(24)+bars.top,dp(24)+bars.right,dp(28)+bars.bottom);insets
-        } else scroll.fitsSystemWindows=true
         body=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
-        scroll.addView(body);setContentView(scroll)
+        scroll.addView(body);setContentView(eu.komars.forgescanner.ui.ScannerAppearance.pageRoot(this,scroll,dp(24),dp(24),dp(28)))
         val art=when(title){"Symulator walki","Walki"->eu.komars.forgescanner.R.drawable.menu_battles;"Badania klanu"->eu.komars.forgescanner.R.drawable.menu_research;else->0}
         if(art!=0) body.addView(ImageView(this).apply {
             setImageResource(art);contentDescription="Botysław Skaner"
         },LinearLayout.LayoutParams(dp(76),dp(76)).apply { bottomMargin=dp(18) })
-        label(title,28);label("Botysław Skaner · wersja testowa",13)
+        label(title,28);label("Botysław Skaner",13)
     }
     private fun label(text:String,size:Int=15) { body.addView(TextView(this).apply {
         this.text=text;textSize=size.toFloat();setTextColor(if(size<=13) Style.MUTED else Style.FOREGROUND)
@@ -206,7 +201,7 @@ class BattleActivity: Activity() {
     private fun prepare(side:String) {
         pending=side
         if(!Settings.canDrawOverlays(this)) {
-            message("Zezwól tej testowej aplikacji na wyświetlanie nad grą, następnie wróć i wybierz skan ponownie.")
+            message("Zezwól Botysławowi na wyświetlanie nad grą, następnie wróć i wybierz skan ponownie.")
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:$packageName"))); return
         }
         if(!GestureConnection.isConnected && GestureConnection.enabledInSettings(this)) {
@@ -220,7 +215,7 @@ class BattleActivity: Activity() {
         }
         if(!GestureConnection.isConnected) {
             AlertDialog.Builder(this).setTitle("Sterowanie skanowaniem")
-                .setMessage("Botysław odczytuje obraz wybranej gry na telefonie i wykonuje zatwierdzone kliknięcia oraz przewijanie. Włącz usługę dostępności dla wersji testowej i wróć do aplikacji. Skan zaczyna się dopiero po naciśnięciu przycisku. STOP zatrzymuje działania; skaner nie wykonuje walk, zakupów ani zmian wyposażenia.")
+                .setMessage("Botysław odczytuje obraz wybranej gry na telefonie i wykonuje zatwierdzone kliknięcia oraz przewijanie. Włącz usługę dostępności Botysława i wróć do aplikacji. Skan zaczyna się dopiero po naciśnięciu przycisku. STOP zatrzymuje działania; skaner nie wykonuje walk, zakupów ani zmian wyposażenia.")
                 .setPositiveButton("Włącz sterowanie") { _,_ -> startActivity(GestureConnection.settingsIntent()) }
                 .setNegativeButton("Anuluj",null).show(); return
         }
