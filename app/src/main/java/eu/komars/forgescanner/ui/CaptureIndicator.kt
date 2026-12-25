@@ -55,6 +55,13 @@ class CaptureIndicator(private val context:Context) {
     indicator.moveTo(region!=null&&Rect.intersects(left,Rect(region).apply {inset(-8,-8)}))
    }
   }
+  fun mask(image:android.graphics.Bitmap) {
+   val r=ignoredBounds?:return
+   val w=image.width;val h=image.height
+   val l=(r[0]*w-2).toInt().coerceIn(0,w);val t=(r[1]*h-2).toInt().coerceIn(0,h)
+   val right=kotlin.math.ceil(r[2]*w+2).toInt().coerceIn(l,w);val bottom=kotlin.math.ceil(r[3]*h+2).toInt().coerceIn(t,h)
+   if(right>l&&bottom>t)image.setPixels(IntArray((right-l)*(bottom-t)) {Color.BLACK},0,right-l,l,t,right-l,bottom-t)
+  }
   fun maskPixels(pixels:IntArray,width:Int,height:Int) {
    val r=ignoredBounds?:return
    if(pixels.size!=width*height)return

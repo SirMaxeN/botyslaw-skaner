@@ -19,8 +19,8 @@ enum class Bonus(val label: String, vararg val aliases: String) {
     SPEED("Prędkość ataku", "predkosc ataku"),
     HEALTH("Zdrowie", "zdrowie"),
     RANGE("Zasięg ataku", "zasieg ataku", "zasieg", "attack range"),
-    SKILL_DAMAGE("Obrażenia umiejętności", "obrazenia umiejetnosci"),
-    SKILL_COOLDOWN("Redukcja czasu odnowienia", "odnowienia umiejetnosci", "umiejetnosc czas", "czas odnowienia");
+    SKILL_DAMAGE("Obrażenia umiejętności", "obrazenia umiejetnosci", "skill damage"),
+    SKILL_COOLDOWN("Redukcja czasu odnowienia", "odnowienia umiejetnosci", "umiejetnosc czas", "czas odnowienia", "skill cooldown", "cooldown reduction");
 }
 
 data class BattleProfile(val name: String, val damage: Double, val health: Double,

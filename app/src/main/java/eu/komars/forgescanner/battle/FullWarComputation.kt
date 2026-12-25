@@ -5,6 +5,7 @@ import kotlin.random.Random
 
 /** Clan war battles last 120 s (GuildWarConfig/PvpBaseConfig GuildWarBattleMatchTimerSeconds, game data 2026-10-08); arena is 60 s. */
 private val WAR_RULES=PvpRules(seconds=120.0)
+private val DUEL_RULES=PvpRules()
 
 internal class FullWarComputation(private val store:FullWarStore) {
  fun run(ours:List<WarMember>,enemies:List<WarMember>,profiles:(Boolean,WarMember)->JSONObject?,own:WarBonus,rival:WarBonus,cancelled:()->Boolean,progress:(Int,Int)->Unit):JSONObject {
@@ -25,7 +26,7 @@ internal class FullWarComputation(private val store:FullWarStore) {
    store.pair(key,out);return out
   }
   var done=0;val total=ours.size*enemies.size
-  for(i in a.indices)for(j in b.indices) {val result=compute(i,j,128);results[i][j]=result;if(!result.has("error"))probabilities[i][j]=result.getInt("wins").toDouble()/result.getInt("trials");progress(++done,total)}
+  for(i in a.indices)for(j in b.indices) {val result=compute(i,j,WAR_BASE_TRIALS);results[i][j]=result;if(!result.has("error"))probabilities[i][j]=result.getInt("wins").toDouble()/result.getInt("trials");progress(++done,total)}
   val main=WarAssignment.best(probabilities)
   val refine=a.indices.flatMap {i->(b.indices.filter {probabilities[i][it].isFinite()}.sortedByDescending {probabilities[i][it]}.take(4)+listOf(main[i]).filter {it>=0}).distinct().map {i to it}}
   for((at,pair) in refine.withIndex()) {val(i,j)=pair;val result=compute(i,j,1024);results[i][j]=result;if(!result.has("error"))probabilities[i][j]=result.getInt("wins").toDouble()/result.getInt("trials");progress(total+at+1,total+refine.size)}
@@ -82,12 +83,12 @@ internal class FullWarComputation(private val store:FullWarStore) {
   val none=WarBonus(0.0,0.0);val matrix=JSONArray();val total=members.size*(members.size-1)/2;var done=0
   for(i in members.indices)for(j in i+1 until members.size) {
    if(cancelled())throw CancellationException()
-   val key=FullWarStore.hash("ranking|${FullWarStore.MODEL}|war120|${digest[i]}|${digest[j]}|$trials")
+   val key=FullWarStore.hash("ranking|${FullWarStore.MODEL}|duel${DUEL_RULES.seconds.toInt()}|${digest[i]}|${digest[j]}|$trials")
    val cached=if(digest[i]!=null&&digest[j]!=null)store.pair(key)else null
    val out=cached?:JSONObject().put("savedAt",System.currentTimeMillis()).also {out->
     if(p[i]==null||p[j]==null)out.put("error","Niekompletny profil gracza.")
     else try {
-     val result=PvpBattleEngine.simulate(FullProfileCodec.profile(p[i]!!),FullProfileCodec.profile(p[j]!!),none,none,trials,Random(key.hashCode()),rules=WAR_RULES,shouldStop=cancelled)
+     val result=PvpBattleEngine.simulate(FullProfileCodec.profile(p[i]!!),FullProfileCodec.profile(p[j]!!),none,none,trials,Random(key.hashCode()),rules=DUEL_RULES,shouldStop=cancelled)
      out.put("wins",result.wins).put("losses",result.losses).put("draws",result.draws).put("trials",result.count)
     }catch(e:CancellationException){throw e}catch(e:IllegalArgumentException){out.put("error",e.message?:"Nieobsługiwany efekt.")}
     if(p[i]!=null&&p[j]!=null)store.pair(key,out)
@@ -97,7 +98,8 @@ internal class FullWarComputation(private val store:FullWarStore) {
   return JSONObject().put("model",FullWarStore.MODEL).put("experimental",true).put("matrix",matrix).put("complete",p.count {it!=null})
  }
  companion object {
-  const val RANKING_TRIALS=512
+  const val RANKING_TRIALS=1024
+  const val WAR_BASE_TRIALS=256
   // Clan War Damage/Health: +100% per level, max 100 levels; reset after 45 defeated rivals (GuildWarConfig).
   const val TECH_STEP=100.0;const val TECH_MAX=100;const val RESET_DEFEATS=45
   const val HINT_TRIALS=256;const val HINT_ENEMIES=10

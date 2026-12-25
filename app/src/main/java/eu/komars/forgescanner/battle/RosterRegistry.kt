@@ -19,7 +19,7 @@ internal data class RosterVisual(val avatar:IntArray,val name:IntArray,val backg
    };best=minOf(best,total/count)
   };return best
  }
- private fun nameError(other:RosterVisual):Double {
+ fun nameError(other:RosterVisual):Double {
   var best=1.0
   for(dy in -2..2)for(dx in -2..2) {
    var sa=0.0;var sb=0.0;var aa=0.0;var bb=0.0;var ab=0.0;var n=0

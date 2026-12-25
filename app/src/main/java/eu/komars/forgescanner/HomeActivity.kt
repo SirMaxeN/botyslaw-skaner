@@ -28,34 +28,55 @@ class HomeActivity : Activity() {
     companion object { const val EXTRA_INTRO = "intro"; const val EXTRA_TUTORIAL = "tutorial" }
     private val app get() = application as ScannerApplication
     private var pairing = false
+    private var startupPending = false
     private val handler = Handler(Looper.getMainLooper())
     private val refresh = Runnable { if (!isFinishing && !isDestroyed) home() }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         TutorialStore.resetTestInstallation(this) { app.mobile.disconnect() }
-        home()
-        // Thank-you intro once per app start (not after rotation or when returning from another screen),
-        // then the welcome tutorial with Botysław.
-        if (state == null && intent.getBooleanExtra(EXTRA_INTRO, false)) {
+        startupPending = state?.getBoolean("supporters-startup-pending")
+            ?: intent.getBooleanExtra(EXTRA_INTRO, false)
+        if (startupPending) {
+            eu.komars.forgescanner.ui.StartupScreen.show(this, "Rozgrzewam kuźnię…")
             // Admin mode lasts until the app is started again (user decision 2026-12-05).
-            eu.komars.forgescanner.AdminMode.appStarted(this)
+            if (state == null) AdminMode.appStarted(this)
             val supporters = SupportersClient(this)
             supporters.refresh { list ->
-                runOnUiThread {
-                    if (isFinishing || isDestroyed) return@runOnUiThread
+                // Let the hammer strike at least once instead of flashing the start screen.
+                handler.postDelayed({
+                    if (isFinishing || isDestroyed) return@postDelayed
                     val key = supporters.introKey(BuildConfig.VERSION_CODE, list)
-                    // Botysław greets only here: at app start, after the thank-you screen.
-                    if (list.names.isEmpty()) { MascotWanderer.greet(); welcome() }
+                    if (list.names.isEmpty()) finishStartup()
                     else SupportersIntro.show(this, list, full = supporters.needsFullIntro(key)) {
-                        supporters.markIntroSeen(key); MascotWanderer.greet(); handler.postDelayed({ welcome() }, 360)
+                        supporters.markIntroSeen(key)
+                        handler.postDelayed({ finishStartup() }, 360)
                     }
-                }
+                }, eu.komars.forgescanner.ui.StartupScreen.remainingMillis())
             }
-        } else if (state == null) welcome(force = intent.getBooleanExtra(EXTRA_TUTORIAL, false))
+        } else {
+            home()
+            if (state == null) welcome(force = intent.getBooleanExtra(EXTRA_TUTORIAL, false))
+        }
     }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("supporters-startup-pending", startupPending)
+        super.onSaveInstanceState(outState)
+    }
+
+    private fun finishStartup() {
+        if (isFinishing || isDestroyed || !startupPending) return
+        startupPending = false
+        MascotWanderer.greet()
+        home()
+        app.logs.flush()
+        checkConnection()
+        welcome(force = intent.getBooleanExtra(EXTRA_TUTORIAL, false))
+    }
+
     private fun welcome(force: Boolean = false) {
-        if (!isFinishing && !isDestroyed) handler.post { WelcomeTour.showIfNeeded(this, force) { if (!isFinishing && !isDestroyed) home() } }
+        if (!startupPending && !isFinishing && !isDestroyed) handler.post { WelcomeTour.showIfNeeded(this, force) { if (!isFinishing && !isDestroyed) home() } }
     }
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent); setIntent(intent)
@@ -65,7 +86,15 @@ class HomeActivity : Activity() {
     override fun onBackPressed() {
         if (!SupportersIntro.dismissIfShowing(this) && !TutorialOverlay.handleBack(this)) @Suppress("DEPRECATION") super.onBackPressed()
     }
-    override fun onResume() { super.onResume(); home(); handler.postDelayed(refresh, 400); app.logs.flush(); checkConnection() }
+    override fun onResume() {
+        super.onResume()
+        if (!startupPending) {
+            home()
+            handler.postDelayed(refresh, 400)
+            app.logs.flush()
+            checkConnection()
+        }
+    }
 
     /** At most once a minute: the bot disconnects players who left the clan server; then show pairing again. */
     private var connectionCheckedAt = 0L
@@ -99,6 +128,7 @@ class HomeActivity : Activity() {
     private fun notificationsReady() = Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     private fun home() {
+        if (startupPending) return
         window.statusBarColor = S.BACKGROUND
         window.navigationBarColor = S.BACKGROUND
         val scroll = ScrollView(this).apply {
@@ -116,7 +146,7 @@ class HomeActivity : Activity() {
         }
         fun button(value: String, primary: Boolean = false, quiet: Boolean = false, top: Int = 10, tag: String? = null, action: () -> Unit) {
             val control=S.button(this, value, primary, quiet, action).apply { this.tag = tag?.let(WelcomeTour::button) }
-            val art=when(value){"Skaner zasobów"->R.drawable.menu_resources;"Walki"->R.drawable.menu_battles;"Badania klanu"->R.drawable.menu_research;else->0}
+            val art=when(value){"Skaner zasobów"->R.drawable.menu_resources;"Walki"->R.drawable.menu_battles;"Badania klanu"->R.drawable.menu_research;"Kontrola klanu"->R.drawable.menu_control;else->0}
             if(art!=0) {
                 val icon=getDrawable(art)!!.apply {setBounds(0,0,dp(48),dp(48))}
                 control.setCompoundDrawablesRelative(icon,null,null,null)
@@ -179,6 +209,7 @@ class HomeActivity : Activity() {
             // Only management updates the clan research tree (user decision 2026-12-05); members do not see it.
             if (eu.komars.forgescanner.AdminMode.manager(this, app.mobile.manager)) {
                 button("Badania klanu", primary = true, tag = WelcomeTour.RESEARCH) { startActivity(Intent(this, eu.komars.forgescanner.battle.BattleActivity::class.java).putExtra(eu.komars.forgescanner.battle.BattleActivity.EXTRA_RESEARCH, true)) }
+                button("Kontrola klanu", primary = true) { startActivity(Intent(this, eu.komars.forgescanner.battle.BattleActivity::class.java).putExtra(eu.komars.forgescanner.battle.BattleActivity.EXTRA_CONTROL, true)) }
             }
         }
         button("Opcje", quiet = true, top = 14, tag = WelcomeTour.OPTIONS) { startActivity(Intent(this, MainActivity::class.java).putExtra("options", true)) }

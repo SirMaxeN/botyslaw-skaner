@@ -1,5 +1,18 @@
 # Change log
 
+## 1.7.14 (81) — prepared for Google Play (2026-12-25, clan check and start screen)
+
+- "Kontrola klanu" (management only): opens every clan member's profile from the Członkowie tab, takes a screenshot of each once the profile has loaded and sends it to the control channel on Discord while the next one is opened. At the end the app lists the players: ticked ones are photographed again, slower, and the bot replaces their screenshots. "Skanuj tego gracza" adds the profile the user has opened, or replaces that player's screenshot. "Wszystko OK" sorts them into the players' records. A separate one-time configuration confirms the fields on one player, including both red X; the scan then taps the saved places without asking. Only avatars and the red X are ever tapped; in the member window the avatar must match the chosen player. An interrupted check can be continued for 6 hours. Needs the bot release that accepts `X-Botyslaw-Revision` (corrected screenshots) and a channel chosen under `/setup`. New menu icon.
+- New centred start screen for the update check and app start: Botysław's hammer strikes a glowing bar (new cut-out `startup_hammer.png` of the app's own icon). It respects disabled system animations. The dark background is used from the first system frame.
+- Tutorial: "Wiem już wszystko" is a large framed control instead of a small checkbox.
+- The privacy policy and in-app privacy text describe the clan check's screenshots.
+
+## 1.7.13 (80) — built 2026-12-14
+
+- The home screen appears only after the supporters' screen; a loading screen is shown until then.
+- Clan ranking uses the 60 s duel rules and 1024 trials per pair; the war list starts with 256 trials.
+- English skill damage and skill cooldown bonuses are read.
+
 ## 1.7.12 (79) — Google Play test (2026-12-06, vertical help video)
 
 - Help shows the tutorial video in a vertical 9:20 player (the video is a phone screen recording), centred and at most three quarters of the screen high.

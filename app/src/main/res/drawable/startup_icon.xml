@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+ first frame: the hammer of StartupScreen, inside the circle that the system keeps visible. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android" android:drawable="@drawable/startup_hammer"
+    android:insetLeft="29%" android:insetTop="26.4%" android:insetRight="29%" android:insetBottom="26.4%" />

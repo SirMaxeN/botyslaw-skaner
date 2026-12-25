@@ -10,8 +10,8 @@ android {
         manifestPlaceholders["appLabel"] = "Botysław Skaner"
         minSdk = 26
         targetSdk = 36
-        versionCode = 79
-        versionName = "1.7.12"
+        versionCode = 81
+        versionName = "1.7.14"
         buildConfigField("boolean", "PLAY_DISTRIBUTION", "false")
         // AUTO Test builds show every tutorial each time and start once unpaired, so the first-run flow can be tested.
         buildConfigField("boolean", "TUTORIAL_TESTING", "false")
@@ -45,7 +45,8 @@ android {
         applicationIdSuffix = ".autotest"
         versionNameSuffix = "-auto-test"
         manifestPlaceholders["appLabel"] = "Botysław WALKA Test"
-        buildConfigField("boolean", "TUTORIAL_TESTING", "true")
+        // -PkeepTestState=true keeps the Discord connection and seen tutorials after an update of the test app.
+        buildConfigField("boolean", "TUTORIAL_TESTING", if (providers.gradleProperty("keepTestState").orNull == "true") "false" else "true")
         matchingFallbacks += listOf("debug")
     }
     buildTypes.create("play") {

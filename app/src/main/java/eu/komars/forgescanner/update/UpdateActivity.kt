@@ -5,12 +5,9 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.view.Gravity
-import android.widget.LinearLayout
-import android.widget.ProgressBar
-import android.widget.TextView
 import android.widget.Toast
 import eu.komars.forgescanner.MainActivity
+import eu.komars.forgescanner.ui.StartupScreen
 
 /** Play checks use official store availability; website downloads remain explicit browser actions. */
 class UpdateActivity : Activity() {
@@ -28,15 +25,7 @@ class UpdateActivity : Activity() {
         if (eu.komars.forgescanner.BuildConfig.PLAY_DISTRIBUTION) {
             checkPlayUpdates(); return
         }
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-            setPadding(40,40,40,40); setBackgroundColor(eu.komars.forgescanner.ui.ScannerAppearance.BACKGROUND)
-        }
-        layout.addView(ProgressBar(this))
-        layout.addView(TextView(this).apply {
-            text = "Sprawdzam aktualizacje…"; textSize = 18f; setTextColor(-1); gravity = Gravity.CENTER
-        })
-        setContentView(layout)
+        StartupScreen.show(this, "Sprawdzam aktualizacje…")
         // Remove APKs cached by the old in-app installer after an upgrade.
         java.io.File(cacheDir, "update.apk").delete()
         java.io.File(cacheDir, "update.part").delete()
@@ -78,16 +67,7 @@ class UpdateActivity : Activity() {
 
     private fun checkPlayUpdates() {
         playDialog?.dismiss(); playDialog = null
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-            setPadding(40, 40, 40, 40); setBackgroundColor(eu.komars.forgescanner.ui.ScannerAppearance.BACKGROUND)
-        }
-        layout.addView(ProgressBar(this))
-        layout.addView(TextView(this).apply {
-            text = "Sprawdzam aktualizacje w Google Play…"; textSize = 18f
-            setTextColor(-1); gravity = Gravity.CENTER
-        })
-        setContentView(layout)
+        StartupScreen.show(this, "Sprawdzam aktualizacje w Google Play…")
         val checker = playChecker ?: PlayUpdateChecker(this).also { playChecker = it }
         playCheckPending = true
         checker.check { status ->
@@ -161,5 +141,7 @@ class UpdateActivity : Activity() {
         playChecker?.cancel()
         if (!manual) startActivity(Intent(this, eu.komars.forgescanner.HomeActivity::class.java).putExtra(eu.komars.forgescanner.HomeActivity.EXTRA_INTRO, true))
         finish()
+        // Both activities show the same start screen, so the change between them must not be animated.
+        if (!manual) @Suppress("DEPRECATION") overridePendingTransition(0, 0)
     }
 }

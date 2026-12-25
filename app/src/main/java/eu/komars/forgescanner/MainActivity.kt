@@ -421,7 +421,7 @@ class MainActivity : Activity() {
         section("Badania klanu (tylko zarząd)", "Drzewo badań wojennych klanu. Przycisk widzi tylko zarząd: aktualizuje je skanem z gry, a cały klan widzi wynik na Discordzie.")
         section("Botysław i przewodniki", "Przy pierwszym użyciu każdej funkcji Botysław najpierw powie, co się stanie. Etap samouczka pominiesz przyciskiem na dole lub u góry, a z zaznaczonym „Wiem już wszystko” — cały samouczek. Opcje → Pokaż samouczek od nowa włączy go ponownie. Dotknij Botysława, gdy coś mówi, a zniknie.")
         section("Połączenie", "Botysław odłącza telefon, gdy opuścisz serwer klanu albo stracisz rolę klanu. Wtedy połącz się ponownie przez /mobile pair. W Opcjach możesz też odłączyć telefon sam.")
-        section("Prywatność", "Skaner analizuje obraz gry na telefonie. Nie wysyła nagrań ani obrazów. Do bota trafiają tylko sprawdzone liczby i logi techniczne. Odczyt zatrzymasz krzyżykiem nakładki lub w powiadomieniu Androida.")
+        section("Prywatność", "Skaner analizuje obraz gry na telefonie. Nie wysyła nagrań ani obrazów. Do bota trafiają tylko sprawdzone liczby i logi techniczne. Wyjątek: „Kontrola klanu” dla zarządu po naciśnięciu „Nowy skan” wysyła screeny profili graczy na Discorda. Odczyt zatrzymasz krzyżykiem nakładki lub w powiadomieniu Androida.")
     }
 
     private fun refreshConnectionScreen() {

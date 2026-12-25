@@ -26,7 +26,7 @@ import android.graphics.Typeface
 import android.os.Build
 
 class BattleActivity: Activity() {
-    companion object { const val EXTRA_RESEARCH = "research" }
+    companion object { const val EXTRA_RESEARCH = "research"; const val EXTRA_CONTROL = "control" }
     private val app get()=application as ScannerApplication
     private lateinit var body:LinearLayout
     private var pending:String?=null
@@ -35,7 +35,7 @@ class BattleActivity: Activity() {
         if(state==CaptureState.READY && requested) {
             requested=false
             val side=pending ?: "self"
-            if(side=="clan-tech")app.warOverlay.offerClanTech() else if(side=="clan-ranking")app.warOverlay.offer(false,full=true,ranking=true)else if(side=="war-list"||side=="war-brawl")app.warOverlay.offer(true,test=WarPreparationModel.day()==null,full=true,brawl=side=="war-brawl")else if(side=="war-prep")app.warOverlay.offer(false) else app.battleOverlay.show(side)
+            if(side=="clan-tech")app.warOverlay.offerClanTech() else if(side=="clan-control")app.warOverlay.offerControl() else if(side=="clan-ranking")app.warOverlay.offer(false,full=true,ranking=true)else if(side=="war-list"||side=="war-brawl")app.warOverlay.offer(true,test=WarPreparationModel.day()==null,full=true,brawl=side=="war-brawl")else if(side=="war-prep")app.warOverlay.offer(false) else app.battleOverlay.show(side)
             packageManager.getLaunchIntentForPackage("com.hariwn.legendofcivilizations")?.let { startActivity(it) }
                 ?: Toast.makeText(this,"Otwórz Forge Master ręcznie",Toast.LENGTH_LONG).show()
         } else if(state==CaptureState.ERROR) { requested=false; message(detail ?: "Nie udało się uruchomić odczytu") }
@@ -100,6 +100,7 @@ class BattleActivity: Activity() {
     private fun message(text:String) { if(!isFinishing) AlertDialog.Builder(this).setMessage(text).setPositiveButton("OK",null).show() }
     private fun home() {
         if(intent?.getBooleanExtra(EXTRA_RESEARCH,false)==true){research();return}
+        if(intent?.getBooleanExtra(EXTRA_CONTROL,false)==true){control();return}
         page("Walki")
         label("Przygotuj postać i sprawdź szanse w starciu",16)
         label("Odczyt ekranu gry",16)
@@ -161,6 +162,18 @@ class BattleActivity: Activity() {
         label("Konfiguracja zapisuje trasę i pola 18 badań: od początku sekcji „Wojna klanów” do dnia 6 oraz dwie ostatnie ikony w sekcji „Klanowe mikstury techniczne”.",13)
         label("Zatwierdź zaproponowane ramki na kolejnych widokach. Skan odtwarza zapisane przesunięcia i kliknięcia. Potwierdzone premie trafiają do /tech show na Discordzie.",13)
         button("Badania klanu: konfiguracja / skan",primary=true,enabled=app.mobile.paired) { prepare("clan-tech") }
+        if(!app.mobile.paired) label("Wymaga połączenia z Discordem w menu głównym.",13)
+        button("Menu główne") { app.closeScanner();startActivity(Intent(this,eu.komars.forgescanner.HomeActivity::class.java)) }
+        eu.komars.forgescanner.ui.SupportFooter.add(this,body)
+    }
+    /** Main menu → "Kontrola klanu": a screenshot of every member's profile, sorted into the records on Discord. */
+    private fun control() {
+        page("Kontrola klanu")
+        label("Screeny wszystkich graczy klanu",16)
+        label("Botysław otworzy po kolei profil każdego gracza i zrobi screen. Na końcu pokaże listę: zaznaczonym graczom zrobi screen jeszcze raz, wolniej. Po „Wszystko OK” bot posortuje screeny do kartotek i napisze przy każdym, czy zmienił się ekwipunek.",13)
+        label("Najpierw jednorazowa konfiguracja: na jednym graczu zatwierdzisz zakładkę Członkowie, listę, avatar w okienku i oba czerwone X. Potem skan klika zapisane pola bez pytania. Botysław nigdy nie naciska „Awansuj/Degraduj” ani „Usuń Gracza”.",13)
+        label("Kanał wybiera zarząd na Discordzie: /setup → Kanał kontroli. Obrazy trafiają na ten kanał w tle, już podczas skanu.",13)
+        button("Kontrola klanu: konfiguracja / skan",primary=true,enabled=app.mobile.paired) { prepare("clan-control") }
         if(!app.mobile.paired) label("Wymaga połączenia z Discordem w menu głównym.",13)
         button("Menu główne") { app.closeScanner();startActivity(Intent(this,eu.komars.forgescanner.HomeActivity::class.java)) }
         eu.komars.forgescanner.ui.SupportFooter.add(this,body)

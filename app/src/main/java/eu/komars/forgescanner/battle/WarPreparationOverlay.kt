@@ -119,7 +119,7 @@ class WarPreparationOverlay(private val context:Context) {
  /** What Botysław says over the game in this panel's current state (user request 2026-12-05); empty when hidden or busy. */
  fun helpLines():List<String> {
   if(panel==null||!idle)return emptyList()
-  val mode=when{techMode->"Badania klanu";rankingMode->"Ranking klanu";brawlMode->"Symulacja bitki";fullMode->"Lista wojenna";else->"Przygotowanie wojenne"}
+  val mode=when{controlMode->"Kontrola klanu";techMode->"Badania klanu";rankingMode->"Ranking klanu";brawlMode->"Symulacja bitki";fullMode->"Lista wojenna";else->"Przygotowanie wojenne"}
   val failure=lastFailure
   return when {
    failure!=null->listOf("Nie udało się: $failure","Dotknij „Kontynuuj”, a wrócę do tego miejsca. Pole w złym miejscu poprawisz w menu panelu.")
@@ -152,7 +152,7 @@ class WarPreparationOverlay(private val context:Context) {
  private var ownDamage=0.0;private var ownHealth=0.0;private var enemyDamage=0.0;private var enemyHealth=0.0
  private val shield=AutomationTouchShield(context) { fail("Skan przerwany po dotknięciu ekranu.") }
  private val listener:(CaptureState,String?)->Unit={state,_ -> if(!fullComputing&&state!=CaptureState.READY && state!=CaptureState.STARTING) hide() }
- fun hide() {if(fullMode)runCatching {app.knowledge.syncAsync(force=true);flushShared()};serverAsked.clear();rosterRebuilt.clear();paused=false;CaptureConnection.holdWhileHidden=false;fullProfileAnchor=null;if(fullMode&&active)fullStore.log("stop",JSONObject().put("target",fullTarget?:JSONObject.NULL));fullCancel.set(true);fullEditor.hide();app.battleOverlay.cancelBatch();fullComputing=false;fullResult=null;ownHeader=null;chrome=null;recovery=null;ownClan=null;enemyClan=null;ourExpected=0;enemyExpected=0;uploadRequestId=null;rosterReview.hide();rivalBonusDialog.hide();ours.clear();enemies.clear();listControl=null;rosterMode=0;rosterDownGain=1f;manualListBoundary=false;screenFlow.reset();transitionEpoch++; generation++;active=false;selector?.close();selector=null;releaseSelectionFrame();GestureConnection.cancel();shield.hide();GestureConnection.beforeGesture=null;GestureConnection.afterGesture=null;GestureConnection.inputSettleMillis=null;panel?.let { runCatching {wm.removeViewImmediate(it)} };panel=null;CaptureConnection.removeStateListener(listener) }
+ fun hide() {controlCancel.set(true);controlSent=null;if(fullMode)runCatching {app.knowledge.syncAsync(force=true);flushShared()};serverAsked.clear();rosterRebuilt.clear();paused=false;CaptureConnection.holdWhileHidden=false;fullProfileAnchor=null;if(fullMode&&active)fullStore.log("stop",JSONObject().put("target",fullTarget?:JSONObject.NULL));fullCancel.set(true);fullEditor.hide();app.battleOverlay.cancelBatch();fullComputing=false;fullResult=null;ownHeader=null;chrome=null;recovery=null;ownClan=null;enemyClan=null;ourExpected=0;enemyExpected=0;uploadRequestId=null;rosterReview.hide();rivalBonusDialog.hide();ours.clear();enemies.clear();listControl=null;rosterMode=0;rosterDownGain=1f;manualListBoundary=false;screenFlow.reset();transitionEpoch++; generation++;active=false;selector?.close();selector=null;releaseSelectionFrame();GestureConnection.cancel();shield.hide();GestureConnection.beforeGesture=null;GestureConnection.afterGesture=null;GestureConnection.inputSettleMillis=null;panel?.let { runCatching {wm.removeViewImmediate(it)} };panel=null;CaptureConnection.removeStateListener(listener) }
  private fun releaseSelectionFrame() {
   val image=selectionFrame;selectionFrame=null
   // ScreenSelectionWindow.removeView is deferred; let its last queued draw finish.
@@ -167,7 +167,7 @@ class WarPreparationOverlay(private val context:Context) {
   if(!paused)panel?.visibility=View.VISIBLE
   if(at!=stage)restoreFullPanel() else if(autoCompacted){autoCompacted=false;chrome?.setCompact(false)}
   stage=at;val color=eu.komars.forgescanner.ui.ScannerAppearance.stepColor(at)
-  stageLabel?.text=if(rankingMode)"▶ Ranking klanu: $title" else "▶ Krok ${at+1}/${maxOf(at+1,if(listMode) 8 else if(preparingAll) 7 else 6)}: $title";stageLabel?.setTextColor(color)
+  stageLabel?.text=if(controlMode)"▶ Kontrola: $title" else if(rankingMode)"▶ Ranking klanu: $title" else "▶ Krok ${at+1}/${maxOf(at+1,if(listMode) 8 else if(preparingAll) 7 else 6)}: $title";stageLabel?.setTextColor(color)
   (panel?.background as? android.graphics.drawable.GradientDrawable)?.setStroke(dp(2),color)
  }
  private fun finishReport() {
@@ -201,7 +201,7 @@ class WarPreparationOverlay(private val context:Context) {
  }
  private fun returnToApp() {
   val destination=android.content.Intent(context,BattleActivity::class.java)
-   .putExtra(BattleActivity.EXTRA_RESEARCH,techMode)
+   .putExtra(BattleActivity.EXTRA_RESEARCH,techMode).putExtra(BattleActivity.EXTRA_CONTROL,controlMode)
    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
   context.startActivity(destination)
   stop()
@@ -241,12 +241,17 @@ class WarPreparationOverlay(private val context:Context) {
    }
    addFullRecovery()
   }
-  if(!techMode&&stage in 1..3)recovery?.addView(ScannerAppearance.overlayAction(context,"Wskaż badania ręcznie",action={manualResearch()}))
-  if(!techMode&&stage in 2..3)recovery?.addView(ScannerAppearance.overlayAction(context,"Popraw opis i zamknięcie badania",action={
+  if(!techMode&&!controlMode&&stage in 1..3)recovery?.addView(ScannerAppearance.overlayAction(context,"Wskaż badania ręcznie",action={manualResearch()}))
+  if(!techMode&&!controlMode&&stage in 2..3)recovery?.addView(ScannerAppearance.overlayAction(context,"Popraw opis i zamknięcie badania",action={
    prefs.edit().remove("war_researchText").remove("war_researchClose").apply()
    recoverAction {prepareResearchWindow(pendingHealth)}
   }))
-  if(stage in 4..6&&!(fullMode&&stage==6))recovery?.addView(ScannerAppearance.overlayAction(context,"Popraw przyciski klanu i wojny",action={
+  if(controlMode) {
+   if(!controlStore.sorting&&configuredFields(controlFields+"clan"))recovery?.addView(ScannerAppearance.overlayAction(context,"Skanuj tego gracza") {scanOpenProfile()})
+   recovery?.addView(ScannerAppearance.overlayAction(context,"Ustaw pola od nowa",action={clearControlFields();recoverAction {configureControl()}}))
+   if(controlStore.shots.isNotEmpty())recovery?.addView(ScannerAppearance.overlayAction(context,"Zakończ screeny (${controlStore.shots.size})",action={active=true;clearRecoveryActions();controlFinished((controlStore.expected-controlStore.shots.size).coerceAtLeast(0))}))
+  }
+  if(!controlMode&&stage in 4..6&&!(fullMode&&stage==6))recovery?.addView(ScannerAppearance.overlayAction(context,"Popraw przyciski klanu i wojny",action={
    val edit=prefs.edit();listOf("clan","warTab","ourFlag","enemyFlag").forEach {edit.remove("war_$it");proposals.remove(it)};edit.apply()
    recoverAction {returnHome {warScreen()}}
   }))
@@ -330,8 +335,8 @@ class WarPreparationOverlay(private val context:Context) {
   val o=JSONObject(data.getString("rankingRoster",null)!!);val list=o.getJSONArray("members")
   o.getString("clan") to (0 until list.length()).map {WarMember(list.getJSONObject(it).getString("name"),list.getJSONObject(it).getDouble("power"))}
  }.getOrNull()?.takeIf {it.second.size>=2}
- fun start(roster:Boolean,configureAll:Boolean=false,test:Boolean=false,full:Boolean=false,ranking:Boolean=false,savedOnly:Boolean=false,tech:Boolean=false,brawl:Boolean=false) {
-  hide();app.battleOverlay.hide();techMode=tech;brawlMode=brawl;rankingMode=ranking&&full;fullAutoRetry=0;slim=false;autoCompacted=false
+ fun start(roster:Boolean,configureAll:Boolean=false,test:Boolean=false,full:Boolean=false,ranking:Boolean=false,savedOnly:Boolean=false,tech:Boolean=false,brawl:Boolean=false,control:Boolean=false) {
+  hide();app.battleOverlay.hide();techMode=tech;controlMode=control;brawlMode=brawl;rankingMode=ranking&&full;fullAutoRetry=0;slim=false;autoCompacted=false
   // A run checkpoint belongs to one mode; switching mode restarts navigation but keeps every profile.
   if(full&&!savedOnly&&fullStore.state()?.let {it.optBoolean("ranking")!=rankingMode}==true)fullStore.resetRun()
   // A run left for hours (e.g. overnight) is not resumed: members' powers changed, so the saved roster no
@@ -342,7 +347,7 @@ class WarPreparationOverlay(private val context:Context) {
   if(rankingMode)testMode=false
   if(roster && !testMode && WarPreparationModel.day()==null) {Toast.makeText(context,"Lista dostępna od niedzieli 01:00 do poniedziałku 01:00.",Toast.LENGTH_LONG).show();return}
   active=true;generation++;width=0;height=0;ours.clear();enemies.clear()
-  chrome=WarOverlayChrome(context,::stop,{manualListBoundary=true;say("Zatrzymuję przewijanie po bieżącym odczycie…")},if(techMode)"Odczyt badań klanu" else if(rankingMode)"Odczyt rankingu klanu" else if(brawlMode)"Symulacja bitki" else if(fullMode)"Odczyt listy wojennej" else "Przygotowanie wojenne",if(full)::setPaused else null) {touching ->
+  chrome=WarOverlayChrome(context,::stop,{manualListBoundary=true;say("Zatrzymuję przewijanie po bieżącym odczycie…")},if(controlMode)"Kontrola klanu" else if(techMode)"Odczyt badań klanu" else if(rankingMode)"Odczyt rankingu klanu" else if(brawlMode)"Symulacja bitki" else if(fullMode)"Odczyt listy wojennej" else "Przygotowanie wojenne",if(full||control)::setPaused else null) {touching ->
    app.battleOverlay.batchInteraction(touching)
    if(touching){protectedBeforeInteraction=shield.isShowing;shield.hide()}
    else if(active&&protectedBeforeInteraction)panelBounds()?.let {shield.show(it)}
@@ -355,7 +360,7 @@ class WarPreparationOverlay(private val context:Context) {
   listControl=ScannerAppearance.overlayAction(context,"Zatrzymaj listę") {manualListBoundary=true;say("Zatrzymuję przewijanie po bieżącym odczycie…")}.apply {visibility=View.GONE}
   chrome!!.addListControl(listControl!!);chrome!!.show()
   CaptureConnection.addStateListener(listener)
-  say(if(techMode)"Badania klanu" else if(rankingMode)"Ranking klanu" else "Przygotowanie do bitwy wojennej")
+  say(if(controlMode)"Kontrola klanu" else if(techMode)"Badania klanu" else if(rankingMode)"Ranking klanu" else "Przygotowanie do bitwy wojennej")
   val g=generation
   if(savedOnly){val saved=savedRankingRoster();if(saved==null)fail("Brak zapisanej listy klanu. Zeskanuj nasz klan.")else {ownClan=saved.first;computeRanking(saved.second)};return}
   if(roster && !testMode && !brawlMode) app.mobile.warStatus { result -> if(active && g==generation) result.fold({ val st=JSONObject(it);canOverrideList=st.optBoolean("can_override");if(st.optBoolean("locked")&&!canOverrideList) fail("Lista na tę wojnę została już utworzona. Nie nadpisujemy jej.") else readyToBegin() },{fail(it.message?:"Nie udało się sprawdzić blokady serwera.")}) } else readyToBegin()
@@ -385,10 +390,10 @@ class WarPreparationOverlay(private val context:Context) {
    }
   }
  }
- private fun startAfterGameReady() {if(fullMode&&fullStore.state()!=null){resumeFullWork();return};if(rankingMode){beginRanking();return};if(techMode){step(0,"Badania klanu");say("Przygotowuję odczyt badań klanu — nie dotykaj ekranu.");later(500){begin()};return}; step(0,"Przygotowanie badań");say("Dane postaci zapisane. Przygotowuję odczyt badań — nie dotykaj ekranu.");later(500) {begin()} }
+ private fun startAfterGameReady() {if(controlMode){beginControl();return};if(fullMode&&fullStore.state()!=null){resumeFullWork();return};if(rankingMode){beginRanking();return};if(techMode){step(0,"Badania klanu");say("Przygotowuję odczyt badań klanu — nie dotykaj ekranu.");later(500){begin()};return}; step(0,"Przygotowanie badań");say("Dane postaci zapisane. Przygotowuję odczyt badań — nie dotykaj ekranu.");later(500) {begin()} }
  private fun frame(fresh:Boolean=true,next:(Bitmap)->Unit) {
   val g=generation
-  val request: (eu.komars.forgescanner.capture.FrameCallback)->Unit=if(fresh) CaptureConnection::requestSettledFrame else CaptureConnection::requestFrame
+  val request: (eu.komars.forgescanner.capture.FrameCallback)->Unit=if(fresh) CaptureConnection::requestSettledFrame else if(controlMode)CaptureConnection::requestQuickFrame else CaptureConnection::requestFrame
   request received@{image,error ->
    if(!active||g!=generation){image?.recycle();return@received}
    if(image==null){fail(error?:"Brak obrazu gry");return@received}
@@ -455,14 +460,14 @@ class WarPreparationOverlay(private val context:Context) {
   }
   if(y==null){fail("Brak miejsca na STOP poza polem.");return}
   val lp=box.layoutParams as WindowManager.LayoutParams;lp.y=y;wm.updateViewLayout(box,lp)
-  later(180) {val loc=IntArray(2);box.getLocationOnScreen(loc)
+  later(if(controlMode)80 else 180) {val loc=IntArray(2);box.getLocationOnScreen(loc)
    val actual=Rect(loc[0],loc[1],loc[0]+box.width,loc[1]+box.height)
    if(Rect.intersects(actual,r)) {
-    if(attempt<1){away(r,attempt+1,next)}else fail("Nakładka zasłania pole gestu. Popraw wskazany przycisk.")
+    if(attempt<(if(controlMode)4 else 1)){away(r,attempt+1,next)}else fail("Nakładka zasłania pole gestu. Popraw wskazany przycisk.")
     return@later
    }
    val allowed=shield.show(Rect(loc[0],loc[1],loc[0]+box.width,loc[1]+box.height));if(!allowed){fail("Nie udało się zabezpieczyć gestu.");return@later}
-   GestureConnection.beforeGesture={target ->chrome?.dragging!=true && panelBounds()?.let {shield.show(it)&&shield.openGesture(target)}==true};GestureConnection.afterGesture={shield.closeGesture()};GestureConnection.inputSettleMillis={shield.inputSettleMillis()};next()
+   guardGestures();next()
   }
  }
  private fun tap(key:String,title:String,next:()->Unit) {
@@ -521,7 +526,8 @@ class WarPreparationOverlay(private val context:Context) {
  }
  private fun cleanFrame(next:(Bitmap)->Unit) {
   panel?.visibility=View.INVISIBLE
-  later(180){frame {image->panel?.visibility=View.VISIBLE;next(image)}}
+  // The clan check repeats this for every player: once the panel is gone, the newest image is enough.
+  later(if(controlMode)100 else 180){frame(fresh=!controlMode) {image->panel?.visibility=View.VISIBLE;next(image)}}
  }
  private fun observeScene(next:(Result<Scene>)->Unit) {
   val g=generation
@@ -530,6 +536,23 @@ class WarPreparationOverlay(private val context:Context) {
     val result=runCatching {scene(image)};image.recycle()
     h.post {if(active&&g==generation)next(result)}
    }
+  }
+ }
+ private fun guardGestures() {
+  GestureConnection.beforeGesture={target ->chrome?.dragging!=true && panelBounds()?.let {shield.show(it)&&shield.openGesture(target)}==true};GestureConnection.afterGesture={shield.closeGesture()};GestureConnection.inputSettleMillis={shield.inputSettleMillis()}
+ }
+ /** A tap on a place that was just checked on screen; the panel moves only when it is in the way. */
+ private fun quickTap(key:String,target:Rect,next:()->Unit) {
+  val action=eu.komars.forgescanner.model.GameNavigationGraph.warAction(key)?:run {fail("Nieznany przycisk w mapie przejść: $key");return}
+  if(!screenFlow.allows(action)){fail("Kolejność ekranów wymaga ponowienia bieżącego przejścia. Wybierz Kontynuuj.");return}
+  panel?.visibility=View.VISIBLE
+  val bounds=panelBounds()
+  if(bounds==null||bounds.isEmpty||Rect.intersects(bounds,Rect(target).apply {inset(-32,-32)})){verifiedTap(key,target,next);return}
+  if(!shield.show(bounds)){fail("Nie udało się zabezpieczyć gestu.");return}
+  guardGestures()
+  val g=generation;val epoch=++transitionEpoch
+  GestureConnection.tap(requireNotNull(session),target.exactCenterX(),target.exactCenterY()) {result ->
+   if(active&&g==generation&&epoch==transitionEpoch)result.fold({screenFlow.completed(action);next()},{fail(it.message?:"Nie udało się wykonać przejścia.")})
   }
  }
  private fun verifiedTap(key:String,target:Rect,next:()->Unit) {
@@ -541,14 +564,18 @@ class WarPreparationOverlay(private val context:Context) {
   }?:run {fail("Nieznany przycisk w mapie przejść: $key");return}
   if(!screenFlow.allows(action)){fail("Kolejność ekranów wymaga ponowienia bieżącego przejścia. Wróć do właściwego okna i wybierz Kontynuuj.");return}
   val g=generation;val epoch=++transitionEpoch
-  away(Rect(target).apply {inset(-32,-32)}) {
+  // The clan check does not move the panel (or wait for it) when it is not in the way.
+  val bounds=panelBounds()
+  val clear=controlMode&&panel?.visibility==View.VISIBLE&&bounds!=null&&!bounds.isEmpty&&!Rect.intersects(bounds,Rect(target).apply {inset(-32,-32)})&&shield.show(bounds)
+  fun ready(tap:()->Unit) {if(clear){guardGestures();tap()}else away(Rect(target).apply {inset(-32,-32)},next=tap)}
+  ready {
    GestureConnection.tap(requireNotNull(session),target.exactCenterX(),target.exactCenterY()) {result ->
     if(active&&g==generation&&epoch==transitionEpoch) {
      shield.hide()
      result.fold({
       if(fullMode)fullStore.log("tap-complete",JSONObject().put("key",key))
       screenFlow.completed(action);prefs.edit().putBoolean("war_verified_$key",true).apply()
-      later(if(key=="sectionExit")350 else 220,next)
+      later(if(key=="sectionExit")350 else if(controlMode)40 else 220,next)
      },{fail(it.message?:"Nie udało się wykonać przejścia.")})
     }
    }
@@ -600,6 +627,8 @@ class WarPreparationOverlay(private val context:Context) {
        is WarReturnPlan.Step.Close->if(current.key==plan.key) {
         if(fresh.states.any {it in listOf("researchTabs","tree","categories")})openSection="science"
         else if(fresh.states.any {it in listOf("war","clan")})openSection="clan"
+        // Two frames show this window, so an earlier close did not work and the remembered screen is wrong.
+        screenFlow.reset()
         verifiedTap(current.key,fresh.fields.getValue(current.key)){returnHome(at+1,0,next)}
        }else waitForHome()
        WarReturnPlan.Step.Wait->waitForHome()
@@ -609,6 +638,289 @@ class WarPreparationOverlay(private val context:Context) {
    }
   },{fail(it.message?:"Nie udało się rozpoznać ekranu przed powrotem.")})}
  }
+
+ // ---- Kontrola: one screenshot of every member's profile, sent to Discord and sorted into the players' records. ----
+ private var controlMode=false
+ private val controlStore by lazy {ClanControlStore(java.io.File(context.filesDir,"clan_control"))}
+ private var controlRun:ClanControlRun?=null
+ private val controlFields=ClanControlRun.FIELDS
+ private fun clearControlFields() {prefs.edit().apply {
+  controlFields.forEach {remove("war_$it").putBoolean("war_verified_$it",false)}
+  prefs.all.keys.filter {it.startsWith("control_")}.forEach(::remove)
+ }.apply()}
+ /** Fields saved by an older form of the configuration are dropped once, so it is done again from the start. */
+ private fun dropOldControlFields() {
+  if(prefs.getInt("controlConfiguration",0)==CONTROL_CONFIGURATION)return
+  clearControlFields();prefs.edit().putInt("controlConfiguration",CONTROL_CONFIGURATION).apply()
+ }
+ private val CONTROL_CONFIGURATION=2
+ fun offerControl() {
+  hide();app.battleOverlay.hide();controlMode=true;dropOldControlFields()
+  val shots=controlStore.shots.size;val sorting=controlStore.sorting
+  val configured=configuredFields(controlFields+"clan")
+  panel=LinearLayout(context).apply {
+   orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(8),dp(12),dp(8))
+   background=ScannerAppearance.overlayPanel(context)
+   addView(ScannerAppearance.title(context,"Kontrola klanu"))
+   addView(ScannerAppearance.body(context,when {
+    !configured->"Najpierw jednorazowa konfiguracja: zatwierdzisz pola na przykładzie jednego gracza. Potem uruchomisz skan całego klanu."
+    sorting->"Screeny z ostatniej kontroli są już na Discordzie. Mogę sprawdzić wynik sortowania."
+    else->"Otworzę profil każdego gracza klanu i zrobię screen. Screeny od razu trafiają na kanał kontroli na Discordzie. Na końcu poprawisz wybranych graczy, a sortowanie ruszy po „Wszystko OK”."+(if(shots>0)" Mam już $shots screenów z przerwanej kontroli." else "")
+   }))
+   if(configured) {
+    if(sorting)addView(ScannerAppearance.overlayAction(context,"Sprawdź sortowanie") {startControl {sendControl()}})
+    else {
+     if(shots>0)addView(ScannerAppearance.overlayAction(context,"Dokończ skan ($shots)") {startControl {walkClan()}})
+     if(shots>0)addView(ScannerAppearance.overlayAction(context,"Lista graczy i sortowanie ($shots)") {startControl {controlReview()}})
+    }
+    addView(ScannerAppearance.overlayAction(context,"Nowy skan") {startControl {newWalk()}})
+    if(!sorting)addView(ScannerAppearance.overlayAction(context,"Skanuj tego gracza (otwarty profil)") {startControl {scanOpenProfile()}})
+   }
+   addView(ScannerAppearance.overlayAction(context,if(configured)"Konfiguracja (ponownie)" else "Konfiguracja") {clearControlFields();startControl {configureControl()}})
+   addView(ScannerAppearance.overlayAction(context,"Zakończ") {stop()})
+  }
+  wm.addView(panel,WindowManager.LayoutParams(dp(250),-2,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT).apply {gravity=Gravity.TOP or Gravity.START;x=dp(8);y=dp(30)})
+  CaptureConnection.addStateListener(listener)
+ }
+ private var controlStart:()->Unit={}
+ private fun startControl(action:()->Unit) {controlStart=action;start(false,control=true)}
+ private fun beginControl() {controlStart()}
+ /** Forgets the earlier check; a retry after a problem continues this one. */
+ private fun newWalk() {controlCancel.set(true);controlStore.clear();walkClan()}
+ /** Asks the bot first, so a missing channel or role is known before the whole clan is opened. */
+ private fun walkClan() {
+  retryStep={walkClan()};repairKey=null;step(0,"Połączenie z botem");say("Sprawdzam kanał kontroli na Discordzie…")
+  val g=generation
+  app.mobile.checkControl {result ->if(active&&g==generation)result.fold({
+   uploadAlong()
+   armControl {
+    if((controlFields+"clan").all {rect(it)!=null})controlRun=ClanControlRun(controlHost,controlStore).also {it.start()}
+    else fail("Ekran ma inny rozmiar niż przy konfiguracji. Wybierz „Ustaw pola od nowa”.")
+   }
+  },{fail(it.message?:"Nie udało się połączyć z botem.")})}
+ }
+ /** One time: opens a single player, confirms all fields and saves them. Takes no screenshots and sends nothing. */
+ private fun configureControl() {
+  retryStep={configureControl()};repairKey=null;step(0,"Konfiguracja")
+  armControl {controlRun=ClanControlRun(controlHost,controlStore).also {it.configure()}}
+ }
+ private fun armControl(next:()->Unit) {
+  val g=generation
+  openSection=null;screenFlow.reset()
+  frame {image ->image.recycle();GestureConnection.requestArm(width,height) {r ->
+   if(!active||g!=generation)return@requestArm
+   session=r.getOrNull()
+   if(session==null)fail(r.exceptionOrNull()?.message?:"Włącz dostępność")else next()
+  }}
+ }
+ private fun controlConfigured() {
+  generation++;GestureConnection.cancel();shield.hide();session=null;app.setScannerBusy("war",false)
+  retryStep={controlConfigured()};repairKey=null;step(6,"Konfiguracja gotowa");clearRecoveryActions()
+  warning?.visibility=View.GONE;recovery?.visibility=View.VISIBLE
+  say("Pola są zapisane na stałe. Możesz uruchomić skan całego klanu.")
+  recovery?.addView(ScannerAppearance.overlayAction(context,"Nowy skan") {recoverAction {newWalk()}})
+  val started=controlStore.shots.size
+  if(started>0&&!controlStore.sorting)recovery?.addView(ScannerAppearance.overlayAction(context,"Dokończ skan ($started)") {recoverAction {walkClan()}})
+ }
+ private val controlHost=object:ClanControlRun.Host {
+  override val width get()=this@WarPreparationOverlay.width
+  override val height get()=this@WarPreparationOverlay.height
+  override fun say(text:String)=this@WarPreparationOverlay.say(text)
+  override fun step(title:String)=this@WarPreparationOverlay.step(5,title)
+  override fun fail(text:String)=this@WarPreparationOverlay.fail(text)
+  override fun retryWith(action:()->Unit) {retryStep=action;repairKey=null}
+  override fun later(delay:Long,action:()->Unit)=this@WarPreparationOverlay.later(delay,action)
+  override fun cleanFrame(next:(Bitmap)->Unit)=this@WarPreparationOverlay.cleanFrame(next)
+  override fun <T> analyse(work:()->T,next:(T)->Unit) {
+   val g=generation
+   analysisWorker.execute {
+    val result=runCatching(work)
+    h.post {if(active&&g==generation)result.fold(next){fail(it.message?:"Nie udało się odczytać ekranu.")}}
+   }
+  }
+  override fun saved(key:String)=rect(key)
+  override fun field(key:String,title:String,proposal:Rect?,next:(Rect)->Unit) {
+   if(rect(key)==null){if(proposal!=null)proposals[key]=proposal else proposals.remove(key)}
+   mark(key,title){r->repairKey=null;next(r)}
+  }
+  override fun tap(key:String,target:Rect,next:()->Unit)=verifiedTap(key,target,next)
+  override fun quickTap(key:String,target:Rect,next:()->Unit)=this@WarPreparationOverlay.quickTap(key,target,next)
+  override fun watch(next:(Bitmap)->Unit)=frame(fresh=false,next)
+  override fun hidePanel() {panel?.visibility=View.INVISIBLE}
+  override fun rewinding(on:Boolean) {manualListBoundary=false;setRosterControls(if(on)1 else 0)}
+  override fun atTop()=manualListBoundary
+  override fun listFrame(list:Rect,next:(Bitmap)->Unit)=away(list){shield.hide();frame(fresh=false,next)}
+  override fun observed(screen:eu.komars.forgescanner.model.GameNavigationGraph.Screen)=screenFlow.observe(screen)
+  /** The clan screen may already be open; closing it and opening it again would only take time. */
+  override fun openMembers(next:(Rect)->Unit) {
+   openSection=null;screenFlow.reset()
+   observeScene {result ->
+    val states=result.getOrNull()?.states.orEmpty()
+    if("clan" in states&&states.none {it in setOf("home","roster","bonus","researchModal","researchTabs","profile","modal")}) {
+     openSection="clan";screenFlow.observe(eu.komars.forgescanner.model.GameNavigationGraph.Screen.CLAN);membersTab(next)
+    } else returnHome {openClan {openSection="clan";later(500){membersTab(next)}}}
+   }
+  }
+  override fun memberCount(image:Bitmap,above:Int,next:(Int?)->Unit) {
+   val g=generation
+   val header=Bitmap.createBitmap(image,0,0,image.width,above.coerceIn(1,image.height))
+   ocr.process(InputImage.fromBitmap(header,0)).addOnCompleteListener {task ->
+    val text=if(task.isSuccessful)task.result.text else ""
+    val count=WarPreparationModel.memberCount(text)
+    if(count!=null||!active||g!=generation) {
+     if(header!==image)header.recycle()
+     if(active&&g==generation)next(count)
+     return@addOnCompleteListener
+    }
+    val large=Bitmap.createScaledBitmap(header,header.width*2,header.height*2,true);if(header!==image)header.recycle()
+    ocr.process(InputImage.fromBitmap(large,0)).addOnCompleteListener {second ->
+     large.recycle()
+     val again=if(second.isSuccessful)second.result.text else ""
+     if(active&&g==generation)next(WarPreparationModel.memberCount(again)?:WarPreparationModel.memberCountWithoutLabel(again)?:WarPreparationModel.memberCountWithoutLabel(text))
+    }
+   }
+  }
+  override fun rewind(list:Rect,next:()->Unit)=away(Rect(list).apply {inset(-24,-24)}) {rewindRosterBatch(list,next)}
+  override fun scrollDown(list:Rect,anchors:List<Int>,next:(Boolean)->Unit) {
+   val empty=RosterVisual(IntArray(0),IntArray(0),0)
+   scrollRosterDown(list,anchors.map {RosterObservation(empty,emptyList(),it)},next)
+  }
+  override fun profileClose(image:Bitmap):Rect? = memberDetector.profileClose(image,memberDetector.observe(image,allowProfileCandidate=true))
+  override fun finished(missing:Int,failed:Int)=controlFinished(missing,failed)
+  override fun configured()=controlConfigured()
+  override fun added(replaced:Boolean) {
+   controlNote=if(replaced)"Ten gracz był już na liście, podmieniłem jego screen." else "Dodałem gracza z otwartego profilu."
+   controlReview()
+  }
+  override fun remember(key:String,value:String) {prefs.edit().putString("control_${key}_${width}x$height",value).apply()}
+  override fun recall(key:String)=prefs.getString("control_${key}_${width}x$height",null)
+ }
+ private fun membersTab(next:(Rect)->Unit) {
+  fun open() {mark("membersTab","Zakładka Członkowie na dolnym pasku klanu") {r->repairKey=null;verifiedTap("membersTab",r){next(r)}}}
+  if(rect("membersTab")!=null){open();return}
+  say("Szukam zakładki Członkowie. Nie dotykaj ekranu.")
+  // The clan screen slides in, and one frame can be misread: look a few times, then also at an enlarged tab bar.
+  fun look(at:Int) {
+   cleanFrame {image ->
+    val g=generation
+    val enlarged=at%2==1;val top=if(enlarged)(image.height*.75).toInt() else 0
+    val source=if(!enlarged)image else {
+     val bar=Bitmap.createBitmap(image,0,top,image.width,image.height-top)
+     Bitmap.createScaledBitmap(bar,bar.width*2,bar.height*2,true).also {bar.recycle();image.recycle()}
+    }
+    ocr.process(InputImage.fromBitmap(source,0)).addOnCompleteListener {task ->
+     source.recycle()
+     if(!active||g!=generation)return@addOnCompleteListener
+     val scale=if(enlarged)2 else 1
+     val lines=if(task.isSuccessful)task.result.textBlocks.flatMap {it.lines}else emptyList()
+     val words=(lines.flatMap {it.elements}.map {it.text to it.boundingBox}+lines.map {it.text to it.boundingBox}).mapNotNull {(text,box)->box?.let {BattleOcrLine(text,it.left/scale,top+it.top/scale,it.right/scale,top+it.bottom/scale)}}
+     val target=WarTabTextProposal.members(width,height,words)
+     if(target==null&&at<5){later(400){look(at+1)};return@addOnCompleteListener}
+     propose("membersTab",target?.let {Rect(it.left,it.top,it.right,it.bottom)})
+     open()
+    }
+   }
+  }
+  look(0)
+ }
+ /** Nothing is sent without this press: the screenshots go to a channel other people see. */
+ private var controlCancel=java.util.concurrent.atomic.AtomicBoolean(true)
+ private var controlProblem:String?=null
+ private var controlSent:TextView?=null
+ private fun controlUpload(cancel:java.util.concurrent.atomic.AtomicBoolean,progress:(String)->Unit)=ClanControlUpload(controlStore,{route,session,player,revision,image ->
+  app.mobile.controlBlocking(route,session,player,image,revision).run {
+   ClanControlUpload.Reply(optString("state"),if(isNull("error"))"" else optString("error"),
+    ClanControlUpload.Result(optInt("filed"),optInt("questions"),optInt("failed"),optInt("compared"),optInt("changed")))
+  }
+ },cancelled={cancel.get()},progress=progress)
+ /** Sends each screenshot while the next players are opened. Runs on until sorting starts or the overlay closes. */
+ private fun uploadAlong() {
+  if(!controlCancel.get()&&controlProblem==null)return
+  controlCancel.set(true)
+  val cancel=java.util.concurrent.atomic.AtomicBoolean(false);controlCancel=cancel;controlProblem=null
+  fullWorker.execute {
+   val outcome=runCatching {controlUpload(cancel) {text->h.post {if(!cancel.get())controlSent?.text=text}}.follow()}
+   h.post {
+    val error=outcome.exceptionOrNull()
+    if(!cancel.get()&&error!=null){controlProblem=error.message?:"Nie udało się wysłać screenów.";showControlSent()}
+   }
+  }
+  showControlSent()
+ }
+ private fun showControlSent() {
+  val total=controlStore.shots.size;val sent=total-controlStore.unsent().size
+  controlSent?.text=controlProblem?.let {"Wysyłanie przerwane: $it Spróbuję ponownie po „Wszystko OK”."}?:if(sent==total)"Wszystkie dotychczasowe screeny są wysłane." else "Wysłane na Discorda: $sent/$total"
+ }
+ /** Every player to look through: tick the bad ones to photograph them again, or accept everything and sort. */
+ private fun controlFinished(missing:Int,failed:Int=0) {
+  generation++;GestureConnection.cancel();shield.hide();session=null;app.setScannerBusy("war",false)
+  retryStep={controlFinished(missing,failed)};repairKey=null;step(6,"Sprawdź screeny");clearRecoveryActions()
+  warning?.visibility=View.GONE;recovery?.visibility=View.VISIBLE;panel?.visibility=View.VISIBLE
+  val shots=controlStore.shots
+  if(shots.isEmpty()){say("Nie ma jeszcze żadnego screena.");return}
+  val note=controlNote;controlNote=null
+  say((note?.let {"$it "}?:"")+"Screeny: ${shots.size}."+(if(missing>0)" Brakuje: $missing." else "")+(if(failed>0)" Nie udało się poprawić: $failed." else "")+" Kogoś poprawić? Zaznacz graczy, zrobię im screen jeszcze raz, wolniej.")
+  controlSent=ScannerAppearance.body(context,"").also {recovery?.addView(it)};uploadAlong();showControlSent()
+  val rows=LinearLayout(context).apply {orientation=LinearLayout.VERTICAL}
+  recovery?.addView(ScannerAppearance.shortList(context,rows,176))
+  val chosen=sortedSetOf<Int>()
+  val fix=ScannerAppearance.overlayAction(context,"Popraw zaznaczonych") {fixControl(chosen.toSet())}
+  fun count() {fix.isEnabled=chosen.isNotEmpty();fix.alpha=if(chosen.isEmpty()).5f else 1f;fix.text=if(chosen.isEmpty())"Popraw zaznaczonych" else "Popraw zaznaczonych (${chosen.size})"}
+  count();recovery?.addView(fix)
+  if(missing>0)recovery?.addView(ScannerAppearance.overlayAction(context,"Dokończ brakujących") {recoverAction {walkClan()}})
+  recovery?.addView(ScannerAppearance.body(context,"Kogoś nie ma? Otwórz jego profil w grze i naciśnij:"))
+  recovery?.addView(ScannerAppearance.overlayAction(context,"Skanuj tego gracza") {scanOpenProfile()})
+  recovery?.addView(ScannerAppearance.overlayAction(context,"✓ Wszystko OK — sortuj",primary=true) {sendControl()})
+  val g=generation
+  analysisWorker.execute {
+   for(shot in shots) {
+    val picture=BitmapFactory.decodeFile(controlStore.image(shot.number).path,BitmapFactory.Options().apply {inSampleSize=8})
+    val label=BitmapFactory.decodeFile(controlStore.label(shot.number).path)?:shot.visual.avatar.takeIf {it.size==1024}?.let {Bitmap.createBitmap(it,32,32,Bitmap.Config.ARGB_8888)}
+    h.post {if(g==generation)rows.addView(ScannerAppearance.playerRow(context,picture,label,"Gracz ${shot.number}") {on->if(on)chosen+=shot.number else chosen-=shot.number;count()},
+     LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=dp(4)})}
+   }
+  }
+ }
+ private fun scanOpenProfile() {
+  clearRecoveryActions();active=true;generation++;warning?.visibility=View.VISIBLE;app.setScannerBusy("war",true)
+  retryStep={scanOpenProfile()};repairKey=null;step(6,"Otwarty profil gracza");say("Robię screen otwartego profilu. Nie dotykaj gry.")
+  controlRun=ClanControlRun(controlHost,controlStore).also {it.single()}
+ }
+ private var controlNote:String?=null
+ private fun controlReview() {active=true;controlFinished((controlStore.expected-controlStore.shots.size).coerceAtLeast(0))}
+ private fun fixControl(numbers:Set<Int>) {
+  val players=controlStore.shots.filter {it.number in numbers&&!it.manual}
+  if(players.size<numbers.size)controlNote="Gracza dodanego ręcznie popraw tak samo: otwórz jego profil i naciśnij „Skanuj tego gracza”."
+  if(players.isEmpty()){controlReview();return}
+  clearRecoveryActions();active=true;generation++;warning?.visibility=View.VISIBLE;app.setScannerBusy("war",true)
+  retryStep={fixControl(numbers)};repairKey=null;step(0,"Poprawianie screenów")
+  uploadAlong()
+  armControl {controlRun=ClanControlRun(controlHost,controlStore).also {run->run.start(players)}}
+ }
+ private fun sendControl() {
+  clearRecoveryActions();active=true;generation++;fullComputing=true;app.setScannerBusy("war",false);shield.hide()
+  retryStep={sendControl()};repairKey=null;step(6,"Sortowanie na Discordzie");controlCancel.set(true);warning?.visibility=View.GONE
+  say("Kończę wysyłanie i uruchamiam sortowanie. Możesz korzystać z telefonu.")
+  val g=generation;val cancel=java.util.concurrent.atomic.AtomicBoolean(false);fullCancel=cancel
+  fullWorker.execute {
+   val outcome=runCatching {
+    controlUpload(cancel) {text->h.post {if(active&&g==generation)say(text)}}.run()
+   }
+   h.post {
+    if(!active||g!=generation)return@post
+    fullComputing=false
+    outcome.fold({result ->
+     controlStore.clear()
+     status?.text=listOfNotNull("Do kartotek: ${result.filed}.",
+      if(result.compared>0)"Zmienił się ekwipunek: ${result.changed} z ${result.compared} graczy. Szczegóły są w kartotekach." else null,
+      if(result.questions>0)"Pytania na kanale: ${result.questions}. Bot nie był pewien, do kogo należą te screeny." else null,
+      if(result.failed>0)"Nieposortowane: ${result.failed}. Naciśnij „Posortuj screeny” na Discordzie." else null).joinToString("\n")
+     finishReport()
+    },{if(it !is java.util.concurrent.CancellationException)fail(it.message?:"Nie udało się wysłać screenów.")})
+   }
+  }
+ }
+
  /** Ranking needs no research bonuses: go straight to our clan list. */
  private fun beginRanking() {
   openSection=null;screenFlow.reset();step(0,"Główny ekran gry");say("Przechodzę do listy naszego klanu…")
@@ -1247,13 +1559,16 @@ class WarPreparationOverlay(private val context:Context) {
  }
  private fun warScreen() {
   retryStep={warScreen()}
-  if(rect("clan")!=null){tap("clan","Zapisany przycisk"){warTab()};return}
+  openClan {warTab()}
+ }
+ private fun openClan(next:()->Unit) {
+  if(rect("clan")!=null){tap("clan","Zapisany przycisk"){next()};return}
   step(4,"Ekran wojny i flagi klanów");say("Rozpoznaję przycisk klanu na dolnym pasku.")
   panel?.visibility=View.INVISIBLE
   later(180) {frame {image ->
    val target=navigationPixels(image) {w,h,p ->listOfNotNull(eu.komars.forgescanner.model.WarNavigationGeometry.clanEntry(w,h,p))}.singleOrNull()
    image.recycle();panel?.visibility=View.VISIBLE;propose("clan",target)
-   tap("clan","Przycisk klanu na dolnym pasku") {warTab()}
+   tap("clan","Przycisk klanu na dolnym pasku") {next()}
   }}
  }
  private fun warTab() {

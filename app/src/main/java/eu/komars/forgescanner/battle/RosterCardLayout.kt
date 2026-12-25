@@ -4,10 +4,12 @@ import kotlin.math.floor
 internal data class RosterBox(val left:Int,val top:Int,val right:Int,val bottom:Int) {val width get()=right-left;val height get()=bottom-top}
 internal data class RosterCard(val name:RosterBox,val power:RosterBox,val visual:RosterVisual,val avatar:RosterBox)
 internal object RosterCardLayout {
- fun fullCards(w:Int,h:Int,p:IntArray):List<RosterCard> =
-  cards(w,h,p).filter { it.avatar.top>1 && it.avatar.bottom<h-1 }
+ fun fullCards(w:Int,h:Int,p:IntArray,smallest:Double=RosterAvatarGeometry.SMALLEST):List<RosterCard> =
+  cards(w,h,p,smallest).filter { it.avatar.top>1 && it.avatar.bottom<h-1 }
 
- fun cards(w:Int,h:Int,p:IntArray):List<RosterCard> = RosterAvatarGeometry.find(w,h,p).mapNotNull {located ->
+ fun cards(w:Int,h:Int,p:IntArray,smallest:Double=RosterAvatarGeometry.SMALLEST):List<RosterCard> = RosterAvatarGeometry.find(w,h,p,smallest).mapNotNull {card(w,h,p,it)}
+
+ fun card(w:Int,h:Int,p:IntArray,located:RosterAvatarGeometry.Located):RosterCard? {
   val avatar=located.avatar;val row=located.row
   val size=avatar.width.toDouble()
   val left=(avatar.right+size*.07).toInt();val top=(avatar.top-size*.04).toInt().coerceAtLeast(0)
@@ -32,10 +34,10 @@ internal object RosterCardLayout {
   }
   val lastWhite=(left until nameEnd).lastOrNull {xx ->(top until bottom).any {yy ->val c=p[yy*w+xx];val r=c ushr 16 and 255;val g=c ushr 8 and 255;val b=c and 255;minOf(r,g,b)>242&&maxOf(r,g,b)-minOf(r,g,b)<20}}
   if(lastWhite!=null)nameEnd=minOf(nameEnd,(lastWhite+1+size*.04).toInt())
-  if(nameEnd-left<maxOf(4,(size*.07).toInt()))return@mapNotNull null
+  if(nameEnd-left<maxOf(4,(size*.07).toInt()))return null
   val name=RosterBox(left,top,nameEnd,bottom)
   val power=RosterBox((avatar.right+size*.5).toInt(),(avatar.top+size*.36).toInt(),minOf(row.right-(size*.15).toInt(),(avatar.right+size*3.4).toInt()),(avatar.top+size*.72).toInt())
-  if(power.width<8||power.height<6)return@mapNotNull null
+  if(power.width<8||power.height<6)return null
   fun channel(c:Int,shift:Int)=c ushr shift and 255
   fun sample(xx:Double,yy:Double):Int {
    val fx=xx.coerceIn(0.0,w-1.001);val fy=yy.coerceIn(0.0,h-1.001);val x0=floor(fx).toInt();val y0=floor(fy).toInt();val dx=fx-x0;val dy=fy-y0
@@ -50,7 +52,7 @@ internal object RosterCardLayout {
   val smooth=IntArray(raw.size) {i ->val x=i%128;val y=i/128;var sum=0;var count=0
    for(yy in maxOf(0,y-1)..minOf(31,y+1))for(xx in maxOf(0,x-1)..minOf(127,x+1)){sum+=raw[yy*128+xx];count++};sum/count
   }
-  RosterCard(name,power,RosterVisual(portrait,smooth,background,name.width/size),avatar)
+  return RosterCard(name,power,RosterVisual(portrait,smooth,background,name.width/size),avatar)
  }
 }
 internal object RosterCardText {

@@ -52,7 +52,7 @@ class FrameCaptureService : Service() {
     private var capturedContentWasVisible = false
     private var frameRequest: PendingFrame? = null
 
-    private data class PendingFrame(val callback: FrameCallback, val newerThan: Long? = null, val settled: Boolean = false)
+    private data class PendingFrame(val callback: FrameCallback, val newerThan: Long? = null, val settled: Boolean = false, val direct: Boolean = false)
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -151,7 +151,7 @@ class FrameCaptureService : Service() {
     }
 
     /** Called by CaptureConnection; pixels are copied only for this explicit request. */
-    internal fun requestFrame(callback: FrameCallback, freshOnly: Boolean = false, settled: Boolean = false) {
+    internal fun requestFrame(callback: FrameCallback, freshOnly: Boolean = false, settled: Boolean = false, direct: Boolean = false) {
         worker.post {
             val reader = imageReader
             if (closed || reader == null || virtualDisplay == null) {
@@ -172,7 +172,7 @@ class FrameCaptureService : Service() {
                 deliver(callback, null, "Ekran zmienił rozmiar. Spróbuj odczytu ponownie.")
                 return@post
             }
-            val pending = PendingFrame(callback, if (freshOnly) latestImage?.timestamp ?: -1L else null, settled)
+            val pending = PendingFrame(callback, if (freshOnly) latestImage?.timestamp ?: -1L else null, settled, direct)
             frameRequest = pending
             latestImage?.let(::completePendingFrame)
             if (frameRequest !== pending) return@post
@@ -284,7 +284,7 @@ class FrameCaptureService : Service() {
         if (pending.newerThan != null && image.timestamp <= pending.newerThan) return
         frameRequest = null
         try {
-            deliver(pending.callback, bitmapFromImage(image), null)
+            deliver(pending.callback, (if (pending.direct) copyImage(image) else null) ?: bitmapFromImage(image), null)
         } catch (_: Exception) {
             deliver(pending.callback, null, "Nie udało się odczytać obrazu. Spróbuj ponownie.")
         }
@@ -315,6 +315,29 @@ class FrameCaptureService : Service() {
             replacement.close()
             throw error
         }
+    }
+
+    /**
+     * The same picture copied in one block instead of pixel by pixel, for a caller that looks many times a second.
+     * Null when the buffer has another layout.
+     */
+    private fun copyImage(image: Image): Bitmap? {
+        val plane = image.planes.firstOrNull() ?: return null
+        if (plane.pixelStride != 4 || plane.rowStride % 4 != 0) return null
+        val stride = plane.rowStride / 4
+        val source = plane.buffer.duplicate().apply { rewind() }
+        val size = plane.rowStride * image.height
+        if (source.remaining() < size - plane.rowStride + image.width * 4) return null
+        // The last row may come without its padding, which the bitmap copy still counts.
+        val buffer = if (source.remaining() >= size) source
+            else java.nio.ByteBuffer.allocateDirect(size).apply { put(source); rewind() }
+        val whole = Bitmap.createBitmap(stride, image.height, Bitmap.Config.ARGB_8888)
+        whole.copyPixelsFromBuffer(buffer)
+        val crop = image.cropRect
+        val result = if (stride == crop.width() && image.height == crop.height()) whole
+            else Bitmap.createBitmap(whole, crop.left, crop.top, crop.width(), crop.height()).also { if (it !== whole) whole.recycle() }
+        eu.komars.forgescanner.ui.CaptureIndicator.mask(result)
+        return result
     }
 
     private fun bitmapFromImage(image: Image): Bitmap {

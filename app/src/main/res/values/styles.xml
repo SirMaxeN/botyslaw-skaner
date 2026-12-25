@@ -6,6 +6,7 @@
         <item name="android:statusBarColor">#111827</item>
         <item name="android:navigationBarColor">#111827</item>
         <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowBackground">@color/startup_background</item>
     </style>
     <style name="ScannerDialogTheme" parent="android:style/Theme.Material.Dialog.Alert">
         <item name="android:colorAccent">#72D8B5</item>

@@ -45,6 +45,11 @@ object WarPreparationModel {
   return counts.singleOrNull()
  }
 
+ /** For a clan header whose outlined label was misread: the only "players/places" pair in it. */
+ fun memberCountWithoutLabel(text:String):Int? =
+  Regex("(?<![0-9/.,])(\\d{1,2})\\s*/\\s*(\\d{2})(?![0-9/.,])").findAll(text).map {it.groupValues[1].toInt() to it.groupValues[2].toInt()}
+   .filter {(n,places)->places in 20..50&&places%5==0&&n in 1..places}.distinct().singleOrNull()?.first
+
  fun members(text:String):List<WarMember> {
   val out=mutableListOf<WarMember>();var previous=""
   for(line in text.lines()) {

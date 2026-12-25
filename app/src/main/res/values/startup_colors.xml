@@ -1,0 +1,2 @@
+<!-- ScannerAppearance.BACKGROUND, needed before any code runs. -->
+<resources><color name="startup_background">#0B111D</color></resources>

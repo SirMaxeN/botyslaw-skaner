@@ -160,7 +160,7 @@ class TutorialOverlay private constructor(
     private val skip = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; isClickable = true
         addView(knowAll, LinearLayout.LayoutParams(-2, -2))
-        addView(skipButton, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(2) })
+        addView(skipButton, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) })
         knowAll.setOnCheckedChangeListener { _, checked -> skipButton.text = if (checked) "Pomiń cały samouczek" else "Pomiń ten etap samouczka" }
     }
     private val card = LinearLayout(activity).apply {
@@ -395,7 +395,7 @@ class TutorialOverlay private constructor(
      */
     private fun place() {
         val step = if (sleeping) null else steps.getOrNull(index)
-        val skipHeight = if (skip.visibility == View.VISIBLE) (skip.height.takeIf { it > 0 } ?: dp(96)) + dp(8) else 0
+        val skipHeight = if (skip.visibility == View.VISIBLE) (skip.height.takeIf { it > 0 } ?: dp(120)) + dp(8) else 0
         val cardHeight = card.height.takeIf { it > 0 } ?: dp(260)
         val onTop = step?.target != null && hasHole && run {
             val below = height - insetBottom - hole.bottom

@@ -45,10 +45,15 @@ object ScannerAppearance {
         setColor(BUBBLE);cornerRadii=floatArrayOf(4f,4f,18f,18f,18f,18f,18f,18f).map {it*context.resources.displayMetrics.density}.toFloatArray()
     }
 
-    /** Checkbox on dark surfaces (tutorial "Wiem już wszystko"). */
+    /** Checkbox on dimmed surfaces (tutorial "Wiem już wszystko"): as large and clearly framed as a button; the frame fills when ticked. */
     fun checkBox(context:Context,label:String)=android.widget.CheckBox(context).apply {
-        text=label;textSize=14f;setTextColor(FOREGROUND)
+        text=label;textSize=18f;setTextColor(FOREGROUND);setTypeface(typeface,Typeface.BOLD)
         buttonTintList=android.content.res.ColorStateList.valueOf(ACCENT)
+        gravity=Gravity.CENTER_VERTICAL;minHeight=dp(context,56);setPadding(dp(context,8),dp(context,8),dp(context,20),dp(context,8))
+        background=android.graphics.drawable.StateListDrawable().apply {
+            fun frame(color:Int)=rounded(context,color,14,ACCENT).apply {setStroke(dp(context,2),ACCENT)}
+            addState(intArrayOf(android.R.attr.state_checked),frame(PRIMARY));addState(intArrayOf(),frame(INPUT_BACKGROUND))
+        }
     }
     fun dp(context:Context,value:Int)=(value*context.resources.displayMetrics.density+.5f).toInt()
 
@@ -109,6 +114,21 @@ object ScannerAppearance {
      * Horizontal row of overlay buttons: no baseline alignment (a two-line label must not push its
      * neighbour down), equal heights and a fixed gap. Add children with [rowItem].
      */
+    /** A player to tick: their screenshot, and their avatar with the nickname as the game draws it. */
+    fun playerRow(context:Context,picture:android.graphics.Bitmap?,label:android.graphics.Bitmap?,description:String,changed:(Boolean)->Unit)=android.widget.LinearLayout(context).apply {
+        gravity=android.view.Gravity.CENTER_VERTICAL;setPadding(dp(context,6),dp(context,4),dp(context,6),dp(context,4));contentDescription=description
+        addView(android.widget.ImageView(context).apply {setImageBitmap(picture);scaleType=android.widget.ImageView.ScaleType.CENTER_CROP},android.widget.LinearLayout.LayoutParams(dp(context,38),dp(context,56)))
+        addView(android.widget.ImageView(context).apply {setImageBitmap(label);scaleType=android.widget.ImageView.ScaleType.FIT_START},
+            android.widget.LinearLayout.LayoutParams(0,dp(context,36),1f).apply {marginStart=dp(context,8)})
+        val tick=TextView(context).apply {text="↻";textSize=22f;setTextColor(ACCENT)};addView(tick)
+        fun draw() {background=rounded(context,if(isSelected)PRIMARY else Color.TRANSPARENT,10,ACCENT);tick.visibility=if(isSelected)android.view.View.VISIBLE else android.view.View.INVISIBLE}
+        draw();setOnClickListener {isSelected=!isSelected;draw();changed(isSelected)}
+    }
+    /** A list with its own limited height, so the buttons under it stay in view inside the scrolling panel. */
+    fun shortList(context:Context,rows:android.view.View,height:Int)=object:android.widget.ScrollView(context) {
+        override fun onInterceptTouchEvent(event:android.view.MotionEvent):Boolean {parent?.requestDisallowInterceptTouchEvent(true);return super.onInterceptTouchEvent(event)}
+        override fun onMeasure(w:Int,h:Int) {super.onMeasure(w,android.view.View.MeasureSpec.makeMeasureSpec(dp(context,height),android.view.View.MeasureSpec.AT_MOST))}
+    }.apply {addView(rows)}
     fun actionRow(context:Context)=android.widget.LinearLayout(context).apply {
         orientation=android.widget.LinearLayout.HORIZONTAL;isBaselineAligned=false;gravity=Gravity.CENTER_VERTICAL
     }

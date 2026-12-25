@@ -50,6 +50,13 @@ object CaptureConnection {
         }
     }
 
+    /** The newest image at once and cheaply, for a flow that looks at the screen many times a second. */
+    fun requestQuickFrame(callback: FrameCallback) = onMain {
+        val current = service
+        if (current == null || state != CaptureState.READY) callback(null, "Odczyt ekranu został zatrzymany.")
+        else current.requestFrame(callback, direct = true)
+    }
+
     /** Require a newly rendered source image; repeated reads of a cached buffer are not votes. */
     fun requestFreshFrame(callback: FrameCallback) = onMain {
         val current = service

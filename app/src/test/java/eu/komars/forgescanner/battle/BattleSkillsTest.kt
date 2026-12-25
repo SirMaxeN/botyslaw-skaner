@@ -5,6 +5,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BattleSkillsTest {
+    @Test fun englishProfileExtractsSkillDamageAndCooldownSeparately() {
+        val bonuses = BattleText.bonuses("+309.6% Skill Damage\n+15% Skill Cooldown Reduction")
+        assertEquals(309.6, bonuses[Bonus.SKILL_DAMAGE] ?: -1.0, 0.0001)
+        assertEquals(15.0, bonuses[Bonus.SKILL_COOLDOWN] ?: -1.0, 0.0001)
+        assertFalse(bonuses.containsKey(Bonus.DAMAGE))
+    }
     private fun p(d:Double=1.0,h:Double=1000.0,skills:List<EquippedSkill> = emptyList(),bonuses:Map<Bonus,Double> = emptyMap())=BattleProfile("test",d,h,true,bonuses,skills=skills)
     @Test fun allEighteenSkillsHaveCompleteMonotonicLevelTablesAndRecognizeNames() {
         assertEquals(18,BattleSkill.entries.size)
