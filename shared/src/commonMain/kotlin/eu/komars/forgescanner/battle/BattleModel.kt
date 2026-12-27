@@ -1,5 +1,7 @@
 package eu.komars.forgescanner.battle
 
+import eu.komars.forgescanner.model.GameUnits
+import kotlin.math.pow
 import eu.komars.forgescanner.platform.normalizeNfd
 import kotlin.random.Random
 
@@ -33,13 +35,11 @@ data class BattleProfile(val name: String, val damage: Double, val health: Doubl
 object BattleText {
     fun normalize(s: String): String = normalizeNfd(s.lowercase().replace('ł', 'l'))
         .replace(Regex("\\p{M}"), "").replace(Regex("\\s+"), " ").trim()
-    fun number(s: String): Double? = Regex("^\\+?([0-9]+(?:[.,][0-9]+)?)\\s*([kmbt]?)$", RegexOption.IGNORE_CASE)
+    fun number(s: String): Double? = Regex("^\\+?([0-9]+(?:[.,][0-9]+)?)\\s*(${GameUnits.PATTERN}?)$", RegexOption.IGNORE_CASE)
         .matchEntire(s.trim())?.let { m ->
-            m.groupValues[1].replace(',', '.').toDoubleOrNull()?.times(when(m.groupValues[2].lowercase()) {
-                "k" -> 1e3; "m" -> 1e6; "b" -> 1e9; "t" -> 1e12; else -> 1.0
-            })?.takeIf { it.isFinite() && it >= 0 }
+            m.groupValues[1].replace(',', '.').toDoubleOrNull()?.times(10.0.pow(GameUnits.exponent(m.groupValues[2]) ?: return null))?.takeIf { it.isFinite() && it >= 0 }
         }
-    fun displayedNumber(s: String): String? = Regex("(?<![\\p{L}\\d])\\d+(?:[.,]\\d+)?\\s*[kmbt]?(?![\\p{L}\\d])", RegexOption.IGNORE_CASE)
+    fun displayedNumber(s: String): String? = Regex("(?<![\\p{L}\\d])\\d+(?:[.,]\\d+)?\\s*${GameUnits.PATTERN}?(?![\\p{L}\\d])", RegexOption.IGNORE_CASE)
         .findAll(s).map { it.value.trim() }.toList().singleOrNull()
     fun bonuses(text: String): Map<Bonus, Double> {
         val result = linkedMapOf<Bonus, Double>()

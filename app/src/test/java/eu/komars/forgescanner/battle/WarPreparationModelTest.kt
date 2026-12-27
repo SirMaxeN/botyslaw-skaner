@@ -47,6 +47,11 @@ class WarPreparationModelTest {
   assertNull(WarPreparationModel.researchBonus("Zdrowie Wojny Klanów +7k% +8k%",true))
   assertNull(WarPreparationModel.researchBonus("Obrażenia Wojny Klanów +8k%",true))
  }
+ @Test fun rosterReadsQuadrillions() {
+  val member=WarPreparationModel.members("Botysław\n1.23q").single()
+  assertEquals("Botysław",member.name);assertEquals(1.23e15,member.power,1e3)
+  assertEquals(1.23e15,RosterCardText.power("1.23Q")!!,1e3)
+ }
  @Test fun rowOcrAllowsNameAndPowerOnTheSameLineWithoutBorrowingThePreviousPlayer() {
   val members=WarPreparationModel.members("GraczA ♂ 123m R4\nOnline\n456m R4\nGraczB\n789m")
   assertEquals(listOf(WarMember("GraczA",123e6),WarMember("GraczB",789e6)),members)

@@ -362,7 +362,7 @@ class WarPreparationOverlay(private val context:Context) {
   CaptureConnection.addStateListener(listener)
   say(if(controlMode)"Kontrola klanu" else if(techMode)"Badania klanu" else if(rankingMode)"Ranking klanu" else "Przygotowanie do bitwy wojennej")
   val g=generation
-  if(savedOnly){val saved=savedRankingRoster();if(saved==null)fail("Brak zapisanej listy klanu. Zeskanuj nasz klan.")else {ownClan=saved.first;computeRanking(saved.second)};return}
+  if(savedOnly){val saved=savedRankingRoster();if(saved==null)fail("Brak zapisanej listy klanu. Zeskanuj nasz klan.")else {ownClan=saved.first;computeRanking(saved.second,rescan=false)};return}
   if(roster && !testMode && !brawlMode) app.mobile.warStatus { result -> if(active && g==generation) result.fold({ val st=JSONObject(it);canOverrideList=st.optBoolean("can_override");if(st.optBoolean("locked")&&!canOverrideList) fail("Lista na tę wojnę została już utworzona. Nie nadpisujemy jej.") else readyToBegin() },{fail(it.message?:"Nie udało się sprawdzić blokady serwera.")}) } else readyToBegin()
  }
  /** The game just opened: wait for "Łączenie…" and close popups like "Nagroda offline" first (user request 2026-12-05). */
@@ -2089,7 +2089,7 @@ class WarPreparationOverlay(private val context:Context) {
     fullEditor.reviewExternal(draft?:JSONObject().put("name",member.name),onCancelled={if(active&&g==generation){markMemberSkipped(enemy,member);closeAndNext()}}) {profile ->
      if(!active||g!=generation)return@reviewExternal
      profile.put("name",member.name)
-     runCatching {fullStore.save(enemy,clan,member,profile,profile,null)}.onFailure {fail(it.message?:"Nie zapisano profilu.");return@reviewExternal}
+     runCatching {fullStore.save(enemy,clan,member,profile,profile,null,confirmed=true)}.onFailure {fail(it.message?:"Nie zapisano profilu.");return@reviewExternal}
      fullStore.log("member-manual-saved",JSONObject().put("name",member.name));fullResult=null;uploadRequestId=null
      closeAndNext()
     }
@@ -2157,9 +2157,9 @@ class WarPreparationOverlay(private val context:Context) {
   val draft=entry?.optJSONObject("profile")?:entry?.optJSONObject("draft")?:JSONObject().put("name",member.name)
   fullEditor.reviewExternal(draft,problem=problem) {profile ->
    profile.put("name",member.name)
-   fullStore.save(enemy,clan,member,profile,profile,null)
+   fullStore.save(enemy,clan,member,profile,profile,null,confirmed=true)
    fullResult=null;uploadRequestId=null
-   retryStep={if(rankingMode)computeRanking(ours.values)else computeFullWar()}
+   retryStep={if(rankingMode)computeRanking(ours.values,rescan=false)else computeFullWar(rescan=false)}
    if(problem!=null)say("Zapisano profil ${member.name}. Przelicz zapisane profile, aby ponowić raport.")
    clearRecoveryActions();addFullRecovery()
   }
@@ -2203,7 +2203,11 @@ class WarPreparationOverlay(private val context:Context) {
    if(fullComputing){context.startActivity(android.content.Intent(context,BattleActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));stop()}
    else recoverAction {resumeFullWork()}
   })
-  recovery?.addView(ScannerAppearance.overlayAction(context,"Przelicz zapisane profile") {active=true;generation++;fullCancel=java.util.concurrent.atomic.AtomicBoolean(false);if(rankingMode)computeRanking(ours.values)else computeFullWar()})
+  recovery?.addView(ScannerAppearance.overlayAction(context,"Przelicz zapisane profile") {recomputeSaved()})
+ }
+ private fun recomputeSaved() {
+  active=true;generation++;fullCancel=java.util.concurrent.atomic.AtomicBoolean(false)
+  if(rankingMode)computeRanking(ours.values,rescan=false)else computeFullWar(rescan=false)
  }
  /**
   * Keep reading until every profile is complete: missing members are revisited automatically
@@ -2223,18 +2227,24 @@ class WarPreparationOverlay(private val context:Context) {
   later(300) {resumeFullWork()}
   return true
  }
+ /** Every profile must be complete, except the members the player chose to skip: those are judged by power only. */
  private fun requireCompleteProfiles(entries:List<Triple<Boolean,WarMember,JSONObject?>>):Boolean {
-  val missing=entries.filter {it.third?.optBoolean("complete")!=true||it.third?.optJSONObject("profile")==null}
+  val missing=entries.filter {(enemy,member,entry)->!skipped(enemy,member)&&(entry?.optBoolean("complete")!=true||entry.optJSONObject("profile")==null)}
   if(missing.isEmpty())return true
   fullComputing=false
   fail("Wysyłka wstrzymana. Sprawdź profile: "+missing.joinToString(", ") {it.second.name})
   addFullRecovery()
+  recovery?.addView(ScannerAppearance.overlayAction(context,"Pomiń brakujących (${missing.size}) i przelicz") {
+   missing.forEach {(enemy,member,_)->markMemberSkipped(enemy,member)}
+   recomputeSaved()
+  })
   return false
  }
- private fun computeFullWar() {
+ /** [rescan] false: the player asked for the saved profiles, so the game screen is not read again. */
+ private fun computeFullWar(rescan:Boolean=true) {
   if(brawlMode){upload();return}
-  retryStep={computeFullWar()};repairKey=null;setRosterControls(0);clearRecoveryActions()
-  if(retryMissingAutomatically(ownOnly=false))return
+  retryStep={computeFullWar(rescan)};repairKey=null;setRosterControls(0);clearRecoveryActions()
+  if(rescan&&retryMissingAutomatically(ownOnly=false))return
   if(!requireCompleteProfiles(fullEntries()))return
   val own=ours.values;val rival=enemies.values
   val complete=fullEntries().count {it.third?.optBoolean("complete")==true}
@@ -2251,10 +2261,10 @@ class WarPreparationOverlay(private val context:Context) {
   }
  }
 
- private fun computeRanking(members:List<WarMember>) {
+ private fun computeRanking(members:List<WarMember>,rescan:Boolean=true) {
   val clan=ownClan?:run {fail("Brak nazwy naszego klanu.");return}
-  retryStep={computeRanking(members)};repairKey=null;setRosterControls(0);clearRecoveryActions()
-  if(retryMissingAutomatically(ownOnly=true))return
+  retryStep={computeRanking(members,rescan)};repairKey=null;setRosterControls(0);clearRecoveryActions()
+  if(rescan&&retryMissingAutomatically(ownOnly=true))return
   data.edit().putString("rankingRoster",JSONObject().put("clan",clan).put("members",JSONArray().apply {members.forEach {put(JSONObject().put("name",it.name).put("power",it.power))}}).toString()).apply()
   val entries=members.map {Triple(false,it,fullStore.entry(false,clan,it))}
   if(!requireCompleteProfiles(entries))return

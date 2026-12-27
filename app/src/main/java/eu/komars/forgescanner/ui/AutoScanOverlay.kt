@@ -681,7 +681,7 @@ class AutoScanOverlay(private val context: Context, private val calibrations: Ca
         var prompt: AlertDialog? = null
         // A label shown as "16.2k" has letters and separators among its glyphs: never teach digits from it.
         val abbreviatedLabel = CounterOcrConsensus.abbreviationDigits(analysis.candidates).isNotEmpty() ||
-            analysis.lines.any { line -> Regex("\\d[.,]?\\d*\\s*[kKmMbB]\\b").containsMatchIn(line.text) }
+            analysis.lines.any { line -> Regex("\\d[.,]?\\d*(?:\\s*[kKmMbB]|[tTqQ][aAiI]?)\\b").containsMatchIn(line.text) }
         fun activePrompt() = current() && dialog === prompt
         fun dismissPrompt() { prompt?.dismiss(); if (dialog === prompt) dialog = null }
         fun retry() {

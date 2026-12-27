@@ -13,15 +13,15 @@ class SkillVisualMemory(private val context:Context) {
         if(stale.isNotEmpty()) p.edit().apply { stale.forEach { remove(it) } }.apply()
     }
     private val wikiTemplates by lazy {
-        BattleSkill.entries.mapNotNull { skill ->
+        // "Name.png" is the artwork without ascension stars, "Name_1.png" to "Name_3.png" the ones that differ with stars.
+        val files=context.assets.list("battle_skills").orEmpty().toSet()
+        BattleSkill.entries.flatMap { skill ->
             val file=when(skill) { BattleSkill.SHURIKENS -> "Shuriken";BattleSkill.ARROW_RAIN -> "RainOfArrows";else -> skill.name.lowercase().split('_').joinToString("") { it.replaceFirstChar(Char::uppercaseChar) } }
-            runCatching {
-                val image=context.assets.open("battle_skills/$file.png").use { android.graphics.BitmapFactory.decodeStream(it) }
-                var l=image.width;var t=image.height;var r=0;var b=0
-                for(y in 0 until image.height) for(x in 0 until image.width) if(image.getPixel(x,y) ushr 24>220) { l=minOf(l,x);t=minOf(t,y);r=maxOf(r,x+1);b=maxOf(b,y+1) }
-                val pixels=IntArray((r-l)*(b-t));image.getPixels(pixels,0,r-l,l,t,r-l,b-t);image.recycle()
-                SkillIconTemplate(skill.name,r-l,b-t,pixels)
-            }.getOrNull()
+            listOf("$file.png","${file}_1.png","${file}_2.png","${file}_3.png").filter { it in files }.mapNotNull { name -> runCatching {
+                val image=context.assets.open("battle_skills/$name").use { android.graphics.BitmapFactory.decodeStream(it) }
+                val pixels=IntArray(image.width*image.height);image.getPixels(pixels,0,image.width,0,0,image.width,image.height)
+                SkillIconTemplate(skill.name,image.width,image.height,pixels).also { image.recycle() }
+            }.getOrNull() }
         }
     }
     fun fromWiki(frame:Bitmap,r:Rect):BattleSkill? {

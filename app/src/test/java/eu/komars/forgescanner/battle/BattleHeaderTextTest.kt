@@ -13,6 +13,10 @@ class BattleHeaderTextTest {
         assertEquals("1.46b",totals.damage);assertEquals("14,1b",totals.health)
         assertEquals("68m",BattleHeaderText.parse("Poz. 30 Kuźnia\n68m Łączne\nobrażenia\n230m Łączne zdrowie").damage)
     }
+    @Test fun readsQuadrillionsBesideThePlayersPower() {
+        val totals=BattleHeaderText.parse("1.46q Łączne\n24.1q obrażenia\n14,1 q Łączne zdrowie")
+        assertEquals("1.46q",totals.damage);assertEquals("14,1q",totals.health)
+    }
     @Test fun labelsDecideEvenWhenOrderIsDifferent() {
         val totals=BattleHeaderText.parse("92200000 Łączne zdrowie\n45.3m Łączne obrażenia\nPoz. 29 Kuźnia")
         assertEquals("45.3m",totals.damage);assertEquals("92200000",totals.health)

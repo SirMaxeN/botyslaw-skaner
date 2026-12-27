@@ -87,9 +87,9 @@ class BattleOverlayDialogs(private val context:Context,private val onMinimized:(
             }
         }.apply { setBackgroundColor(Style.BACKGROUND);addView(body) } to body
     }
-    /** Skill picker entry with its rarity colour, like the fairy picker. The 18 skills come in rarity order, three per rarity. */
+    /** Skill picker entry with its rarity colour, like the fairy picker. The skills come in rarity order, three per rarity. */
     private fun skillChoice(skill:BattleSkill):String {
-        val rarity=listOf("⚪ zwykła","🟢 rzadka","🔵 epicka","🟡 legendarna","🔴 ostateczna","🟣 mityczna")[skill.ordinal/3]
+        val rarity=listOf("⚪ zwykła","🟢 rzadka","🔵 epicka","🟡 legendarna","🔴 ostateczna","🟣 mityczna","🟠 heroiczna","🔷 nieskończona","🌟 wieczna")[skill.ordinal/3]
         return "${rarity.substringBefore(' ')} ${skill.label} · ${rarity.substringAfter(' ')}"
     }
 
@@ -230,7 +230,7 @@ class BattleOverlayDialogs(private val context:Context,private val onMinimized:(
         label(body,"Bonusy niewystępujące na odczytanej liście mają wartość 0.")
         val caps=BattleText.caps(o.optString("raw"))
         if(caps.isNotEmpty()) label(body,"Limity z opisu gry: "+caps.entries.joinToString { "${it.key.label}: ${it.value}%" })
-        label(body,"Założone umiejętności — wszystkie 18 dostępne do wyboru")
+        label(body,"Założone umiejętności — wszystkie ${BattleSkill.entries.size} dostępne do wyboru")
         val skillSource=o.optJSONArray("skills") ?: o.optJSONArray("skillScans")
         val skillInputs=(0..2).map { index ->
             val prior=skillSource?.optJSONObject(index)

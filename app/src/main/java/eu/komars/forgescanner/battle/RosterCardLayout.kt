@@ -1,5 +1,6 @@
 package eu.komars.forgescanner.battle
 
+import eu.komars.forgescanner.model.GameUnits
 import kotlin.math.floor
 internal data class RosterBox(val left:Int,val top:Int,val right:Int,val bottom:Int) {val width get()=right-left;val height get()=bottom-top}
 internal data class RosterCard(val name:RosterBox,val power:RosterBox,val visual:RosterVisual,val avatar:RosterBox)
@@ -59,5 +60,5 @@ internal object RosterCardText {
  fun name(text:String):String? = text.lines().firstOrNull {it.isNotBlank()}?.trim()?.takeIf {
   it.any(Char::isLetterOrDigit) && BattleText.normalize(it) !in listOf("r4","lider","dowodca","kapitan","online")
  }
- fun power(text:String):Double? = Regex("^([0-9]+(?:[.,][0-9]+)?\\s*[kmbt])$",RegexOption.IGNORE_CASE).matchEntire(text.trim())?.groupValues?.get(1)?.let(BattleText::number)?.takeIf {it>0}
+ fun power(text:String):Double? = Regex("^([0-9]+(?:[.,][0-9]+)?\\s*${GameUnits.PATTERN})$",RegexOption.IGNORE_CASE).matchEntire(text.trim())?.groupValues?.get(1)?.let(BattleText::number)?.takeIf {it>0}
 }

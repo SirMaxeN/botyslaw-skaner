@@ -1,5 +1,6 @@
 package eu.komars.forgescanner.battle
 
+import eu.komars.forgescanner.model.GameUnits
 import java.time.*
 data class WarMember(val name:String,val power:Double)
 object WarPreparationModel {
@@ -7,14 +8,14 @@ object WarPreparationModel {
   val local=now.atZone(ZoneId.of("Europe/Warsaw"));val date=if(local.hour<1) local.toLocalDate().minusDays(1) else local.toLocalDate()
   return date.takeIf { it.dayOfWeek==DayOfWeek.SUNDAY }?.toString()
  }
- fun bonus(text:String):Double?=Regex("[+]([0-9]+(?:[.,][0-9]+)?\\s*[kmbt]?)\\s*%",RegexOption.IGNORE_CASE).find(text.replace(Regex("\\([^)]*\\)"),""))?.groupValues?.get(1)?.let(BattleText::number)
+ fun bonus(text:String):Double?=Regex("[+]([0-9]+(?:[.,][0-9]+)?\\s*${GameUnits.PATTERN}?)\\s*%",RegexOption.IGNORE_CASE).find(text.replace(Regex("\\([^)]*\\)"),""))?.groupValues?.get(1)?.let(BattleText::number)
  fun researchBonus(text:String,health:Boolean):Double? {
   val normalized=BattleText.normalize(text)
   if(!normalized.contains("wojn") && !normalized.contains("clan war"))return null
   val expected=if(health) listOf("zdrow","health") else listOf("obrazen","damage")
   if(expected.none { normalized.contains(it) })return null
   val clean=text.replace(Regex("\\([^)]*\\)"),"")
-  val values=Regex("[+]?\\s*([0-9]+(?:[.,][0-9]+)?\\s*[kmbt]?)\\s*%",RegexOption.IGNORE_CASE)
+  val values=Regex("[+]?\\s*([0-9]+(?:[.,][0-9]+)?\\s*${GameUnits.PATTERN}?)\\s*%",RegexOption.IGNORE_CASE)
    .findAll(clean).mapNotNull {BattleText.number(it.groupValues[1].trim())}.toList()
   return values.singleOrNull()?.takeIf {it in 0.0..100000.0}
  }
@@ -23,7 +24,7 @@ object WarPreparationModel {
   // and the percent sign as "°/o" or "o/o".
   val normalized=BattleText.normalize(text).replace(Regex("\\s*(?:°\\s*/\\s*o|o\\s*/\\s*o|0\\s*/\\s*0)(?![a-z])"),"%")
    .replace(Regex("(?<![a-z0-9])o(\\s*%)"),"0$1")
-  val amount="([0-9]+(?:[.,][0-9]+)?\\s*[kmbt]?)\\s*%"
+  val amount="([0-9]+(?:[.,][0-9]+)?\\s*${GameUnits.PATTERN}?)\\s*%"
   val all=Regex("(?<![0-9.,])[+]?"+amount).findAll(normalized).toList()
   if(all.size!=2)return null
   // Bare percentages without any trace of the bonus window are not trusted.
@@ -55,7 +56,7 @@ object WarPreparationModel {
   for(line in text.lines()) {
    val n=BattleText.normalize(line)
    if(n.contains("laczna") || n.contains("technolog") || n.contains("czlonkowie")) { previous="";continue }
-   val number=Regex("(?<![a-z0-9])([0-9]+(?:[.,][0-9]+)?\\s*[kmbt])(?![a-z])",RegexOption.IGNORE_CASE).find(line)
+   val number=Regex("(?<![a-z0-9])([0-9]+(?:[.,][0-9]+)?\\s*${GameUnits.PATTERN})(?![a-z])",RegexOption.IGNORE_CASE).find(line)
    if(number!=null) {
     val inline=line.substring(0,number.range.first).trim().trim { !it.isLetterOrDigit() }
     val name=BattleText.playerName(if(inline.any(Char::isLetter))inline else previous).replace(Regex("[♂♀].*$"),"").trim()

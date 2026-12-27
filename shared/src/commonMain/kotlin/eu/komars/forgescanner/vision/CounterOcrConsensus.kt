@@ -19,7 +19,7 @@ object CounterOcrConsensus {
      * plus at most one more ("1620": the k read as a digit, or "162": the k dropped) is the same label misread.
      */
     fun abbreviationDigits(candidates: List<OcrCandidate>): Set<String> = candidates
-        .filter { it.approximate && it.sourceText.any { c -> c in "kKmMbB" } }
+        .filter { it.approximate && it.sourceText.any { c -> c in "kKmMbBtTqQ" } }
         .map { it.sourceText.filter(Char::isDigit) }.filter { it.isNotEmpty() }.toSet()
 
     fun shadowedByAbbreviation(value: Long, abbreviations: Set<String>): Boolean =
@@ -30,7 +30,7 @@ object CounterOcrConsensus {
      * (and "b") is often split into two ("1.25m" read as "1.25rn", "12500" or "125000").
      */
     fun abbreviationShadows(candidates: List<OcrCandidate>): Map<String, Int> = candidates
-        .filter { it.approximate && it.sourceText.any { c -> c in "kKmMbB" } }
+        .filter { it.approximate && it.sourceText.any { c -> c in "kKmMbBtTqQ" } }
         .mapNotNull { c -> c.sourceText.filter(Char::isDigit).takeIf { it.isNotEmpty() }?.let { it to if (c.sourceText.any { s -> s in "mMbB" }) 2 else 1 } }
         .groupBy({ it.first }, { it.second }).mapValues { (_, extra) -> extra.max() }
 

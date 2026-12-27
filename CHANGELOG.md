@@ -1,5 +1,15 @@
 # Change log
 
+## Unreleased
+
+- Numbers above "t" are read: "q" (10^15) for power, damage, health and bonuses, also when typed by hand; "Qa", "Qi", "Sx" and "Sp" are accepted too. All suffixes live in `GameUnits`. The game's notation above "q" is not confirmed.
+- Resource counters read "t" up to the 9 trillion limit; a larger value is left for manual entry instead of being cut to its first digit.
+- War list: a profile filled in or accepted by hand is final. Its damage and health are no longer compared with the roster power, which can itself be misread (MOOSSO's list power was read as 131m next to 223t health, so the correct values were rejected every time).
+- "Przelicz zapisane profile" calculates at once from the saved profiles and no longer returns to the game to read the missing ones. Skipped players no longer block the calculation or the upload: they are judged by power. The message about missing profiles has a new "Pomiń brakujących i przelicz" action.
+- Saved profiles are reused by nickname and power even when the clan name is read differently ("I Black_EYE[SEE]" and "Black_EYE[SEE]" used to be two clans, so all rivals were scanned twice). Nicknames that differ only in I/l/1 or O/0 match too.
+- The nine new skills (Falling Blades, Barrel Roll, Ghost Rush, Stomp, Firing Squad, Infinite Renewal, Death Laser, Giant Forge, Eternal Leaves) are known, with their icons and values.
+- Skill icons are recognized with every ascension star artwork. The round slot is located first and only its upper part is compared, because the level text and the star cover the rest.
+
 ## 1.7.14 (81) — prepared for Google Play (2026-12-25, clan check and start screen)
 
 - "Kontrola klanu" (management only): opens every clan member's profile from the Członkowie tab, takes a screenshot of each once the profile has loaded and sends it to the control channel on Discord while the next one is opened. At the end the app lists the players: ticked ones are photographed again, slower, and the bot replaces their screenshots. "Skanuj tego gracza" adds the profile the user has opened, or replaces that player's screenshot. "Wszystko OK" sorts them into the players' records. A separate one-time configuration confirms the fields on one player, including both red X; the scan then taps the saved places without asking. Only avatars and the red X are ever tapped; in the member window the avatar must match the chosen player. An interrupted check can be continued for 6 hours. Needs the bot release that accepts `X-Botyslaw-Revision` (corrected screenshots) and a channel chosen under `/setup`. New menu icon.

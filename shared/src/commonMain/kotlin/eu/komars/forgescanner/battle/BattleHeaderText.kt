@@ -1,9 +1,10 @@
 package eu.komars.forgescanner.battle
 
+import eu.komars.forgescanner.model.GameUnits
 /** Extract only values attached to stat labels; forge level and player power are not stats. */
 object BattleHeaderText {
     data class Totals(val damage:String?,val health:String?)
-    private const val NUMBER="(\\d+(?:[.,]\\d+)?\\s*[kmbt]?)"
+    private const val NUMBER="(\\d+(?:[.,]\\d+)?\\s*${GameUnits.PATTERN}?)"
     fun parse(text:String):Totals {
         val n=BattleText.normalize(text)
         fun value(label:String):String? {
@@ -12,7 +13,7 @@ object BattleHeaderText {
             // power ("927m") is read between the two words: the value belongs to "Łączne", never to the number next
             // to the label (diagnostics 2026-11-18: 18 profiles had damage = power, ranking 2026-11-20 broken).
             // OCR noise seen there too: "Łaączne", a stray letter or symbol before the power ("N 824m", "&337m", "-2b").
-            val split=Regex("(?<![\\p{L}\\d.,])$NUMBER\\s*la{1,2}c?zne\\s*(?:[a-z]{1,2}\\s+|[^\\p{L}\\d\\s]{1,2}\\s*)?(?:\\d+(?:[.,]\\d+)?\\s*[kmbt]?\\s*)?$label\\b").findAll(n).map(::clean).toList()
+            val split=Regex("(?<![\\p{L}\\d.,])$NUMBER\\s*la{1,2}c?zne\\s*(?:[a-z]{1,2}\\s+|[^\\p{L}\\d\\s]{1,2}\\s*)?(?:\\d+(?:[.,]\\d+)?\\s*${GameUnits.PATTERN}?\\s*)?$label\\b").findAll(n).map(::clean).toList()
             if(split.isNotEmpty())return split.singleOrNull()?.takeIf { (BattleText.number(it) ?: 0.0)>0 }
             val pattern=Regex("(?<![\\p{L}\\d.,])$NUMBER\\s*(?:la{1,2}c?zne\\s*)?$label\\b")
             val values=pattern.findAll(n).map(::clean).toList()

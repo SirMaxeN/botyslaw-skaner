@@ -1075,7 +1075,7 @@ class BattleOverlay(private val context: Context) {
             // Icons learned from this game's own confirmed detail windows first, then the wiki artwork.
             val signature=visualMemory.fingerprint(image,icon)
             val type=visualMemory.recognize(signature)?.name
-                ?:wiki?.takeIf {it.error<=42 && it.margin>=6}?.id
+                ?:wiki?.id
             if(type==null&&eu.komars.forgescanner.BuildConfig.DEBUG)runCatching {
                 val dir=java.io.File(context.cacheDir,"skill-icons").apply {mkdirs()}
                 dir.listFiles()?.sortedBy {it.lastModified()}?.dropLast(39)?.forEach {it.delete()}

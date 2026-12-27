@@ -1,5 +1,6 @@
 package eu.komars.forgescanner.battle
 
+import eu.komars.forgescanner.model.GameUnits
 import android.graphics.Bitmap
 import android.graphics.Rect
 import com.google.mlkit.vision.common.InputImage
@@ -65,7 +66,7 @@ class BattleFieldDetector(private val recognizer:TextRecognizer) {
                         val tokens=lines.flatMap { it.elements }.filter { element ->
                             val q=element.boundingBox
                             q!=null && q.centerX()>areaD.left && q.centerY() in (areaD.top-bitmap.width*.04).toInt()..(areaH.bottom+bitmap.width*.025).toInt() &&
-                                Regex("^\\d+(?:[.,]\\d+)?[kmbt]$",RegexOption.IGNORE_CASE).matches(element.text.replace(" ",""))
+                                Regex("^\\d+(?:[.,]\\d+)?${GameUnits.PATTERN}$",RegexOption.IGNORE_CASE).matches(element.text.replace(" ",""))
                         }.sortedBy { it.boundingBox!!.top }
                         if(tokens.size==2) padNumber(tokens[if(key=="damage") 0 else 1].boundingBox!!,bitmap) else null
                     }

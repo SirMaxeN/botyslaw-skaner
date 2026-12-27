@@ -41,8 +41,12 @@ internal class FullWarStore(context:Context,namespace:String="full_war") {
   const val REUSE_MILLIS=30*24*60*60*1000L
   /** Roster powers are rounded to three significant digits (e.g. 424m), so allow that rounding only. */
   fun samePower(saved:Double,current:Double)=saved.isFinite()&&current.isFinite()&&current>0&&kotlin.math.abs(saved-current)<=maxOf(saved,current)*0.006
-  /** A saved profile whose damage or health is half of the power or more was misread (power taken as a stat). */
+  /**
+   * A saved profile whose damage or health is half of the power or more was misread (power taken as a stat), unless
+   * the player confirmed it by hand: then the roster power is the wrong number (2026-12-27: "1.31q" saved as 131m).
+   */
   fun plausible(record:JSONObject):Boolean {
+   if(record.optBoolean("confirmed"))return true
    val profile=record.optJSONObject("profile")?:return true
    return BattleHeaderText.plausible(profile.optDouble("damage",0.0),profile.optDouble("health",0.0),record.optDouble("power",0.0))
   }
@@ -50,19 +54,27 @@ internal class FullWarStore(context:Context,namespace:String="full_war") {
  }
  private fun key(enemy:Boolean,clan:String,name:String)=hash("${state()?.optString("date")?:LocalDate.now(ZoneId.of("Europe/Warsaw")).toString()}|$enemy|${WarResumePolicy.clanKey(clan)}|${BattleText.normalize(name)}")
  /**
-  * Incremental reuse: a profile from the last week is reused when the roster still shows the same
-  * clan, nickname and power (within display rounding). Any power change means equipment/stats
-  * changed, so that member alone is scanned again.
+  * Incremental reuse: a saved profile is reused when the roster still shows the same nickname and power
+  * (within display rounding). Any power change means equipment/stats changed, so that member alone is
+  * scanned again. The same clan is preferred but not required: its name is read by OCR, and one different
+  * character used to throw away all fifty saved profiles (2026-12-27).
   */
  @Synchronized fun entry(enemy:Boolean,clan:String,member:WarMember):JSONObject? {
   val now=System.currentTimeMillis()
   val since=freshSince
   fun fits(record:JSONObject)=record.optString("model")==MODEL&&record.optLong("savedAt")>=since&&now-record.optLong("savedAt") in 0..REUSE_MILLIS&&samePower(record.optDouble("power"),member.power)&&plausible(record)
   val direct=runCatching {JSONObject(prefs.getString(key(enemy,clan,member.name),null)!!)}.getOrNull()?.takeIf(::fits)
-  if(direct!=null)return checkFairyConfidence(direct)
+  if(direct?.optBoolean("complete")==true)return checkFairyConfidence(direct)
   return prefs.all.values.asSequence().mapNotNull {runCatching {JSONObject(it.toString())}.getOrNull()}
-   .filter {record->fits(record)&&(!record.has("enemy")||record.optBoolean("enemy")==enemy)&&WarResumePolicy.sameClan(record.optString("clan"),clan)&&BattleText.normalize(record.optString("name"))==BattleText.normalize(member.name)}
-   .sortedWith(compareByDescending<JSONObject> {it.optBoolean("complete")}.thenByDescending {it.optLong("savedAt")}).firstOrNull()?.let(::checkFairyConfidence)
+   .filter {record->fits(record)&&(!record.has("enemy")||record.optBoolean("enemy")==enemy)&&WarResumePolicy.playerKey(record.optString("name"))==WarResumePolicy.playerKey(member.name)}
+   .sortedWith(compareByDescending<JSONObject> {it.optBoolean("complete")}.thenByDescending {WarResumePolicy.sameClan(it.optString("clan"),clan)}.thenByDescending {it.optLong("savedAt")}).firstOrNull()?.let {named(it,member.name)}?.let(::checkFairyConfidence)
+ }
+ /** The report must carry the nickname of the current roster, also when the saved one was read slightly differently. */
+ private fun named(record:JSONObject,name:String):JSONObject {
+  if(record.optString("name")==name)return record
+  val copy=JSONObject(record.toString()).put("name",name)
+  copy.optJSONObject("profile")?.put("name",name);copy.optJSONObject("draft")?.put("name",name)
+  return copy
  }
  /** Complete profiles of one clan kept for reuse, newest per nickname. */
  @Synchronized fun completeProfiles(enemy:Boolean,clan:String):List<JSONObject> {
@@ -72,6 +84,7 @@ internal class FullWarStore(context:Context,namespace:String="full_war") {
    .groupBy {BattleText.normalize(it.optString("name"))}.values.map {group->group.maxBy {it.optLong("savedAt")}}.toList()
  }
  private fun checkFairyConfidence(record:JSONObject):JSONObject {
+  if(record.optBoolean("confirmed"))return record
   val fairy=(record.optJSONObject("profile")?:record.optJSONObject("draft"))?.optJSONObject("fairy")?:return record
   val calculated=fairyProgressions.infer(fairy.optString("type"),fairy.optString("detailRaw"))
   val mismatched=calculated!=null&&fairy.optInt("level")!=calculated.level&&!fairy.optBoolean("levelConfirmed")
@@ -81,11 +94,13 @@ internal class FullWarStore(context:Context,namespace:String="full_war") {
   draft.optJSONObject("fairy")?.remove("level")
   return copy.put("draft",draft).put("complete",false).put("error","Poziom wróżki wymaga sprawdzenia z jej bonusem i przyrostem.").apply {remove("profile")}
  }
- @Synchronized fun save(enemy:Boolean,clan:String,member:WarMember,profile:JSONObject?,draft:JSONObject?,error:String?) {
+ /** [confirmed]: the player filled in or accepted this profile by hand, so it is never questioned again. */
+ @Synchronized fun save(enemy:Boolean,clan:String,member:WarMember,profile:JSONObject?,draft:JSONObject?,error:String?,confirmed:Boolean=false) {
   // Damage/health at the size of the power: keep it as a draft to check, never as a complete profile.
-  val misread=profile!=null&&!BattleHeaderText.plausible(profile.optDouble("damage",0.0),profile.optDouble("health",0.0),member.power)
+  val misread=profile!=null&&!confirmed&&!BattleHeaderText.plausible(profile.optDouble("damage",0.0),profile.optDouble("health",0.0),member.power)
   val record=JSONObject().put("model",MODEL).put("enemy",enemy).put("clan",clan).put("name",member.name).put("power",member.power).put("savedAt",System.currentTimeMillis()).put("complete",profile!=null&&!misread)
   if(profile!=null&&!misread)record.put("profile",profile)
+  if(profile!=null&&confirmed)record.put("confirmed",true)
   if(draft!=null||misread)record.put("draft",draft?:profile)
   if(error!=null||misread)record.put("error",error?:"Obrażenia lub zdrowie odczytane jako moc — sprawdź profil.")
   if(misread)log("misread-totals",JSONObject().put("name",member.name).put("power",member.power).put("damage",profile!!.optDouble("damage")).put("health",profile.optDouble("health")))

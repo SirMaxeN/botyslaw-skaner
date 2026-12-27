@@ -12,8 +12,8 @@ class BattleSkillsTest {
         assertFalse(bonuses.containsKey(Bonus.DAMAGE))
     }
     private fun p(d:Double=1.0,h:Double=1000.0,skills:List<EquippedSkill> = emptyList(),bonuses:Map<Bonus,Double> = emptyMap())=BattleProfile("test",d,h,true,bonuses,skills=skills)
-    @Test fun allEighteenSkillsHaveCompleteMonotonicLevelTablesAndRecognizeNames() {
-        assertEquals(18,BattleSkill.entries.size)
+    @Test fun allSkillsHaveCompleteMonotonicLevelTablesAndRecognizeNames() {
+        assertEquals(27,BattleSkill.entries.size)
         BattleSkill.entries.forEach { s ->
             assertEquals(s,BattleSkill.recognize(s.aliases.substringBefore('|')))
             s.label.split(" / ").forEach { assertEquals(s,BattleSkill.recognize(it)) }
@@ -27,6 +27,14 @@ class BattleSkillsTest {
         assertEquals(155383712.0,BattleSkill.HIGHER_MORALE.health(100),0.0)
         assertEquals(BattleSkill.HIGHER_MORALE,BattleSkill.recognize("Higher Morale"))
         assertNull(BattleSkill.recognize("nieczytelne"))
+        // Names as the Polish game shows them, also wrapped over two lines.
+        mapOf("Krzyk" to BattleSkill.SHOUT,"Salwa Armatnia" to BattleSkill.CANNON_BARRAGE,"Tratowanie" to BattleSkill.STAMPEDE,
+            "Spadające\nOstrza" to BattleSkill.RISING_BLADES,"Lawina Beczek" to BattleSkill.BARREL_ROLL,"Szarża Duchów" to BattleSkill.GHOST_RUSH,
+            "Tupnięcie" to BattleSkill.STOMP,"Pluton strzelecki" to BattleSkill.FIRING_SQUAD,"Nieskończona Odnowa" to BattleSkill.INFINITE_RENEWAL,
+            "Laser Śmierci" to BattleSkill.DEATH_STAR,"Gigantyczna Kuźnia" to BattleSkill.GIANT_FORGE,"Wieczne Liście" to BattleSkill.ETERNAL_LEAVES)
+            .forEach { (name,skill) -> assertEquals(skill,BattleSkill.recognize("$name Poz. 12")) }
+        assertEquals(48557403206.0,BattleSkill.DEATH_STAR.damage(100),0.0)
+        assertEquals(2.4e9,BattleSkill.INFINITE_RENEWAL.health(1),0.0)
     }
     @Test fun sharedHpMultiplierUsesLargerLoadoutAndCapsAreHonored() {
         val full=p(skills=listOf(EquippedSkill(BattleSkill.MEAT,1),EquippedSkill(BattleSkill.ARROWS,1),EquippedSkill(BattleSkill.SHOUT,1))).copy(pets=3,mounted=true)

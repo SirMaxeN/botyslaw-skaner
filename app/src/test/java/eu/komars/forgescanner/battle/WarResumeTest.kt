@@ -7,6 +7,15 @@ class WarResumeTest {
   assertEquals(50,WarResumePolicy.validCount(null,50));assertEquals(49,WarResumePolicy.validCount(49,50));assertNull(WarResumePolicy.validCount(null,0))
   assertTrue(WarResumePolicy.sameClan("PolskaMOC[_PL_J","PolskaMOC[_PL_]"));assertFalse(WarResumePolicy.sameClan("ClanA","ClanB"))
  }
+ @Test fun clanEmblemReadAsALetterKeepsTheClanAndItsSavedProfiles() {
+  assertTrue(WarResumePolicy.sameClan("I Black_EYE[SEE]","Black_EYE[SEE]"));assertTrue(WarResumePolicy.sameClan("| Black_EYE[SEE]","Black_EYE[SEE]"))
+  assertFalse(WarResumePolicy.sameClan("I Am[A]","Black_EYE[SEE]"))
+  assertFalse(WarResumePolicy.sameClan("Ironclad[A]","ronclad[A]"))
+ }
+ @Test fun nicknamesReadDifferentlyBetweenScansMatchTheSavedProfile() {
+  for((a,b) in listOf("GeuNyang1" to "GeuNyangi","Hach1ware" to "Hachiware","sSongmo" to "SSongmo","0lek" to "Olek"))assertEquals(WarResumePolicy.playerKey(a),WarResumePolicy.playerKey(b))
+  assertNotEquals(WarResumePolicy.playerKey("Guest 15003"),WarResumePolicy.playerKey("Guest 24861"))
+ }
  @Test fun clippedBottomAvatarNeedsCenteringWithoutChangingFieldsOrTheTarget() {
   assertFalse(WarResumePolicy.safe(RosterBox(10,1120,130,1240),1209));assertTrue(WarResumePolicy.safe(RosterBox(10,600,130,720),1209))
   assertTrue(WarResumePolicy.centerDistance(1209) in 150f..303f)

@@ -45,8 +45,9 @@ data class ParsedGameNumber(val value: GameDecimal, val abbreviated: Boolean, va
 
 /** Parses what the game displays. A bare decimal is NEVER silently multiplied by 1000. */
 object GameNumberParser {
-    private val complete = Regex("^([0-9][0-9., \\u00a0\\u202f]*)([kKmMbB]?)$")
-    val tokenPattern = Regex("(?<![\\p{L}\\d])\\d+(?:[.,]\\d+|[ \\u00a0\\u202f]\\d{3})*\\s*[kKmMbB]?(?![\\p{L}\\d])")
+    private val complete = Regex("^([0-9][0-9., \\u00a0\\u202f]*)((?:[kKmMbBtTqQ]|[qQ][aAiI]|[sS][xXpP])?)$")
+    // k/m/b may follow a space; the larger units must touch the number, so a stray "t" from OCR never scales it.
+    val tokenPattern = Regex("(?<![\\p{L}\\d])\\d+(?:[.,]\\d+|[ \\u00a0\\u202f]\\d{3})*(?:[qQ][aAiI]|[sS][xXpP]|[tTqQ]|\\s*[kKmMbB]?)(?![\\p{L}\\d])")
     private val plainDecimal = Regex("^([0-9]+)(?:\\.([0-9]*))?$")
     private val suffixMisread = Regex("(?<=\\d)(\\s?)(rn|nn|IVI|lVl|\\|V\\||\\|<|I<|l<|[kKmMbB])[lI|!']{0,2}(?![\\p{L}\\d])")
 
@@ -72,12 +73,7 @@ object GameNumberParser {
         val body = rawBody.replace(Regex("[ \\u00a0\\u202f]"), "")
         val normalized = normalize(body, suffix.isNotEmpty()) ?: return null
         val number = plainDecimal.matchEntire(normalized) ?: return null
-        val multiplierDigits = when (suffix) {
-            "k" -> 3
-            "m" -> 6
-            "b" -> 9
-            else -> 0
-        }
+        val multiplierDigits = GameUnits.exponent(suffix) ?: return null
         val value = GameDecimal(number.groupValues[1], number.groupValues[2].trimEnd('0'), multiplierDigits)
         if (value.exceeds(ScanSession.MAX_VALUE)) return null
         return ParsedGameNumber(value, suffix.isNotEmpty(), raw.trim())

@@ -27,6 +27,16 @@ class GameNumberParserTest {
         }
     }
 
+    @Test fun readsTrillionsAndNeverCutsALargerNumberShort() {
+        assertEquals(1_250_000_000_000L, GameNumberParser.parse("1.25t")!!.wholeValueOrNull())
+        // Counters stop at ScanSession.MAX_VALUE: larger values are unread, not shortened to "1".
+        listOf("9.1t", "1.2q", "1.2Qa", "1.2qi", "3sx", "3Sp").forEach { assertNull("Accepted $it", GameNumberParser.parse(it)) }
+        listOf("1.25t", "1.2q", "1.2Qa", "3sp").forEach {
+            assertEquals(listOf(it), GameNumberParser.tokenPattern.findAll(it).map { m -> m.value }.toList())
+        }
+        assertEquals(listOf("188"), GameNumberParser.tokenPattern.findAll("188 t").map { it.value }.toList())
+    }
+
     @Test fun ocrMisreadsOfTheSuffixAreRepaired() {
         assertEquals("1.25m", GameNumberParser.cleanSuffixes("1.25rn"))
         assertEquals("1.2M", GameNumberParser.cleanSuffixes("1.2IVI"))
